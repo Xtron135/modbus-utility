@@ -160,6 +160,22 @@ class TuiTests(unittest.IsolatedAsyncioTestCase):
             await pilot.pause()
             self.assertTrue(app.screen.has_class("narrow"))
 
+    async def test_every_page_opens_on_small_terminals(self) -> None:
+        """80x24 (classic terminal / SSH) and 60x20: every page must open and close without errors."""
+        for size in ((80, 24), (60, 20)):
+            app = ModbusUtilityApp(self.paths)
+            async with app.run_test(size=size) as pilot:
+                for key in ("f2", "f3", "f4", "f6", "f7", "f9", "f1"):
+                    await pilot.press(key)
+                    await pilot.pause()
+                    self.assertNotEqual(type(app.screen).__name__, "MainMenuScreen", (size, key))
+                    await pilot.press("escape")
+                    await pilot.pause()
+                    while len(app.screen_stack) > 2:
+                        app.pop_screen()
+                        await pilot.pause()
+                self.assertIsInstance(app.screen, MainMenuScreen)
+
     async def test_corrupt_settings_reported_in_event_log(self) -> None:
         self.paths.ensure().settings_file.write_text("garbage")
         app = ModbusUtilityApp(self.paths)

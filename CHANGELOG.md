@@ -4,6 +4,28 @@ All notable changes to Modbus Utility are documented here.
 Dependency changes MUST be recorded in the "Dependencies" section of each release
 (see docs/DEPENDENCY_MANAGEMENT.md).
 
+## [0.7.0] - 2026-12-10 - Stage 7: Testing and documentation
+
+### Added
+- Documentation:
+  - New guides: [DEVICE_PROFILES.md](docs/DEVICE_PROFILES.md) (format reference),
+    [HEX_COMMAND_BUILDER.md](docs/HEX_COMMAND_BUILDER.md) (template language), and
+    [HARDWARE_TEST_PLAN.md](docs/HARDWARE_TEST_PLAN.md) (manual and hardware checklist).
+  - Updated: README, user guide, architecture, protocols, troubleshooting, installation.
+- The main menu lists the tools available for the highlighted mode, and shows when simulation mode is on.
+- Tests:
+  - Every page opens on 80×24 and 60×20 terminals.
+  - End-to-end simulator flows: scan → change ID with password, profile CRUD/import/export,
+    HEX builder send, raw terminal.
+  - Raw links over a pty serial cable and a TCP socket.
+  - Executor checks against pymodbus as an independent reference server.
+
+### Changed
+- The `--simulate` launcher option is documented in `--help`.
+
+### Dependencies
+- No changes.
+
 ## [0.6.0] - 2026-12-10 - Stage 6: Raw communication
 
 ### Added

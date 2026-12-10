@@ -82,8 +82,9 @@ and the decoded values. Possible statuses:
 
 The lower panel of a configuration page lists every transmitted (TX) and
 received (RX) chunk with a millisecond timestamp, byte count and HEX bytes.
-The raw bytes are stored unchanged (decoded views arrive with the raw terminal
-in Stage 6).
+The raw bytes are stored unchanged; the raw terminal (F4) shows decoded views.
+Password bytes sent by the Unit ID manager or the HEX builder (and their echo in
+replies) are shown as `**`.
 
 ## Connection profiles (Ctrl+P)
 
@@ -144,9 +145,138 @@ The progress bar shows an ETA. Before starting, the worst-case time (nothing ans
 > - **CRC / unverified at an ID**: wrong serial settings, noise or termination problems,
 >   or **two devices sharing that ID**.
 
+## Unit ID manager (F9)
+
+Changes a device's Modbus Unit ID with a **device profile**. Modbus has no
+standard ID-change command, so the registers, packets and password scheme always
+come from the profile, which you write from the device manual (see
+[DEVICE_PROFILES.md](DEVICE_PROFILES.md)).
+
+1. Connect in MODBUS RTU or MODBUS TCP (F2 → F8). Optionally scan first (F3).
+   In the scanner, **Ctrl+U** opens this page for the highlighted Unit ID.
+2. **Device**: pick a confirmed ID from the last scan, or type the **Current ID**.
+3. **New ID**: 1-247, further limited by the profile.
+4. **Profile**: pick one. Its description, auth method, steps and notes are shown below the form.
+5. **Password**: if the profile uses one, type it. Leave it blank to use a stored password.
+   It is masked in the input, the preview, the traffic monitor and the log.
+6. **Ctrl+B Preview**: every packet as exact HEX, with expected replies, timeouts and the verification plan.
+   - On Modbus TCP the transaction ID shows as `?? ??`.
+   - Warnings are listed first: example profile, duplicate ID from the last scan, "IP address unchanged" on TCP.
+   - Tick *Show password in preview* to see the real bytes.
+7. **Ctrl+R Change ID**:
+   - First checks that the new ID is free with one read-only request (*Check that the new ID is free first*).
+   - Then asks for confirmation; *Cancel* sends nothing.
+   - Then sends the steps in order and stops at the first failure.
+   - **Ctrl+X** stops before the next step. A packet already sent cannot be recalled.
+8. The result:
+
+| Result | Meaning | What to do |
+|---|---|---|
+| VERIFIED | The device answers at the new ID with normal data (and the expected value, if configured) | Done. The result also says if the old ID still answers. |
+| VERIFY-FAILED | Commands accepted, but the new ID does not answer correctly | Check registers, save command, power cycle; see TROUBLESHOOTING |
+| UNVERIFIED | Verification disabled, or the device needs a restart | Power-cycle, then **Ctrl+F Verify** |
+| STEP-FAILED | A step got no/wrong reply | The result tells you whether the new or old ID answers now |
+
+All steps and the result go to the event log and the log file, with passwords masked.
+
+## Device profiles (F6)
+
+The library lists your profiles (`DeviceProfile/` in the data folder) and the
+shipped read-only examples.
+
+| Key | Action |
+|---|---|
+| type in *Search* | Filter by name, manufacturer or model |
+| ↑/↓ | Select; details on the right (password values are never shown) |
+| Enter / Ctrl+E | Edit. For an example, a copy is saved to your folder. |
+| Ctrl+N | New profile |
+| Ctrl+D | Duplicate |
+| Del | Delete (with confirmation; examples cannot be deleted) |
+| Ctrl+O | Import a `.txt` profile. It is validated, and an invalid file is rejected with the reasons. |
+| Ctrl+W | Export to a file or folder. Stored passwords are left out unless you tick *Include password* (warning shown). |
+| Ctrl+U | Use the profile in the Unit ID manager |
+
+The editor has fields for device data, serial defaults, the password encoding,
+checksum, parameters, verification and notes. The command steps are a JSON list:
+*Add step* inserts a template for each step type. **Ctrl+B Test build** shows the
+packets for test IDs without sending anything. **Ctrl+S** saves only a valid
+profile; otherwise every problem is listed.
+
+## HEX command builder (F7)
+
+Builds one packet from a template, e.g. `[CURRENT_ID] 06 [REGISTER] [NEW_ID:u16] [CRC16]`:
+
+- The packet, its length, and a per-field breakdown update as you type.
+- A packet ending in a valid Modbus CRC is marked as such.
+- **Ctrl+R** sends it over the current connection (any mode) after a confirmation that shows the bytes.
+- The reply can be checked against a pattern (`?? 41 00 ...`) and/or a Modbus CRC.
+
+Template syntax: [HEX_COMMAND_BUILDER.md](HEX_COMMAND_BUILDER.md).
+
+## Raw communication terminal (F4)
+
+For RAW RS485, RAW RS232 and RAW TCP. It also works on a Modbus connection, sending bytes without Modbus framing.
+
+**Sending**
+- Pick the format:
+  - **hex** (`01 03 0A`),
+  - **ascii** / **utf8** (escapes `\r \n \t \\ \xHH`),
+  - **decimal** (`1 3 10`),
+  - **binary** (`00000001`).
+- Optionally add a line ending (CR, LF, CR LF) and a checksum (sum8, LRC, CRC16, ...).
+- The line under the input shows the exact bytes, or the input error.
+- **Enter** sends. **↑/↓** recalls earlier commands.
+
+**Receiving**
+- Every TX and RX packet is listed with a millisecond timestamp and byte count.
+- Received chunks closer together than the **RX packet gap** (default 50 ms) are joined into one packet.
+- **Buffer** limits how many packets are kept.
+
+**Views** (switching never changes the stored bytes; the whole history is re-rendered):
+
+| View | Shows |
+|---|---|
+| hex, decimal, binary | each byte |
+| ascii | printable text, `\r \n \t \xHH` for the rest |
+| utf8 | UTF-8 text (invalid sequences as �) |
+| uint8, int8 | one value per byte |
+| uint16, int16 | 2 bytes per value |
+| uint32, int32, float32 | 4 bytes per value |
+| float64 | 8 bytes per value |
+
+**Byte order** (AB big / BA little, within each 16-bit word) and **word order**
+(normal / swapped):
+
+| Setting | Layout |
+|---|---|
+| big + normal | ABCD |
+| little + swapped | DCBA |
+| little + normal | BADC |
+| big + swapped | CDAB |
+
+Leftover bytes that don't fill a value are shown as `(+N bytes: ..)`. *+HEX*
+adds the raw HEX next to decoded views. The **HEX ⇄ ASCII** field converts what
+you type either way. **Ctrl+L** clears the log and the counters.
+
+## Simulation mode (`--simulate`)
+
+Start with `run.sh --simulate` / `run.bat --simulate` to use the program without
+hardware. Every mode connects to a virtual device. The status bar says
+*SIMULATED*.
+
+| Unit | Simulated device | ID change (matches the example profiles) |
+|---|---|---|
+| 1 | SIM-METER | FC06 new ID → holding register 256 |
+| 5 | SIM-SECURE | FC06 password `12 34` → 512, new ID → 513, `1` → 514 (save) |
+| 17 | SIM-VENDOR | vendor packet `[ID] 41 "1234" [NEW_ID] [CRC16]` |
+
+The raw modes connect to an echo device. Changed IDs persist until the program
+exits. The simulator imitates protocol behaviour only, not real timing, noise
+or wiring.
+
 ## Shortcuts
 
-F1 help · F2 configuration · F3 scanner · F4 raw terminal (Stage 6) ·
-F5 refresh · F6 device profiles (Stage 5) · F7 HEX builder (Stage 5) · F8 connect ·
+F1 help · F2 configuration · F3 scanner · F4 raw terminal · F5 refresh ·
+F6 device profiles · F7 HEX builder · F8 connect · F9 Unit ID manager ·
 F10 disconnect · Ctrl+T test read · Ctrl+P connection profiles ·
 Q / Ctrl+Q quit. Everything is reachable by keyboard (Tab / Shift+Tab between fields).

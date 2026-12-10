@@ -12,7 +12,7 @@ Stored in <user-data>/connections/<slug>.json::
     }
 
 Connection profiles hold transport settings only (no passwords). Device
-command profiles (vendor ID-change procedures) are a separate feature (Stage 5).
+command profiles (vendor ID-change procedures) live in config/device_profiles.py.
 """
 
 from __future__ import annotations

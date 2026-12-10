@@ -39,7 +39,6 @@ from ..core.command_builder import (
     TemplateError,
     build,
     parse_pattern,
-    parse_template,
     template_fields,
 )
 

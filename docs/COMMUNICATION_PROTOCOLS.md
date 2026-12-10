@@ -35,8 +35,9 @@ ADU: MBAP `[transaction id 2B][protocol 0 2B][length 2B][unit 1B]` + PDU.
 | 43/14 | Read Device Identification | - |
 
 Addresses are the 0-based protocol addresses (holding register "40001" = 0).
-Write functions and vendor-specific sequences come with the Unit ID manager
-(Stage 4) and the HEX command builder (Stage 5).
+Write functions (FC06, FC16) and vendor-specific packets are sent only by the
+Unit ID manager (F9) and the HEX command builder (F7), always after a preview
+and a confirmation. The scanner and the test read never write.
 
 ## Read Device Identification (FC 43 / MEI 14)
 
@@ -56,7 +57,38 @@ confirmed devices from unverified IDs.
 ## Raw modes
 
 RAW RS485 / RS232 / TCP open the same links without framing. Every TX/RX chunk is
-kept as raw bytes with a timestamp; the interactive raw terminal is Stage 6.
+kept as raw bytes with a timestamp. The raw terminal (F4) joins received chunks
+into packets: a new packet starts when the gap since the last chunk exceeds the
+configured RX gap. Serial reads arrive in driver-sized pieces, so a gap of 2-4
+character times plus USB latency (20-50 ms) works for most devices.
+
+## Unit ID change and vendor packets
+
+* Modbus defines **no** Unit ID change function. Writing the ID is always a
+  vendor-specific procedure:
+  - a register write (FC06/FC16),
+  - often preceded by an unlock/password write,
+  - often followed by a "save to EEPROM" command and/or a restart.
+* Profile steps use the same client as reads:
+  - Modbus steps (`modbus_write`, `read`, `raw` with `frame: modbus`) are framed by
+    `ModbusClient.transact()`: Unit ID + CRC on RTU, MBAP header on TCP.
+  - Complete vendor packets (`frame: none`) go through `ModbusClient.exchange()`.
+    It sends the bytes unchanged. The reply ends at the first inter-frame gap on RTU,
+    or at the MBAP length (or a gap) on TCP.
+* RTU broadcast (Unit 0) gets no reply by definition. The tool does not wait for one.
+* Verification reads the new ID and accepts only a normal (non-exception) reply.
+  Gateway exceptions 0Ah/0Bh mean "no device" everywhere in the program.
+* On Modbus TCP the Unit ID usually addresses devices behind a gateway. A
+  native TCP device often ignores it, so changing it may have no visible effect.
+  The IP address is never changed by this tool.
+
+## Password masking
+
+`Link.write(data, masked=ranges)` records which TX bytes are secret. While such
+a packet is being exchanged, the link also masks the same byte sequence when it
+appears in received data, because many devices echo FC06 writes. Displays render
+masked bytes as `**`. The original bytes still go on the wire unchanged, and
+checksums are calculated over the real password.
 
 ## Serial port access
 
