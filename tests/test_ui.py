@@ -26,7 +26,7 @@ if textual is not None:
     from modbus_utility.ui.app import ModbusUtilityApp
     from modbus_utility.ui.configuration import ConfigurationScreen
     from modbus_utility.ui.main_menu import MainMenuScreen
-    from modbus_utility.ui.widgets import EventLog, HelpScreen, PlannedFeatureScreen
+    from modbus_utility.ui.widgets import EventLog, HelpScreen
 
 FAKE_PORTS = [
     SerialPortInfo("/dev/ttyUSB0", "USB-RS485 adapter", "USB VID:PID=0403:6001"),
@@ -140,7 +140,7 @@ class TuiTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsInstance(app.screen, ScannerScreen)
             await pilot.press("escape")
             await pilot.pause()
-            pages = {"f4": "PlannedFeatureScreen", "f6": "ProfileManagerScreen", "f7": "HexBuilderScreen",
+            pages = {"f4": "RawTerminalScreen", "f6": "ProfileManagerScreen", "f7": "HexBuilderScreen",
                      "f9": "UnitIdScreen"}
             for key, page in pages.items():
                 await pilot.press(key)
@@ -656,6 +656,51 @@ class SimulationUiTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("TX 11 41 ** ** ** **", log)
             self.assertIn("✔ matches", log)
             self.assertNotIn("31 32 33 34", log)
+
+    async def test_raw_terminal_send_receive_views(self) -> None:
+        from textual.widgets import RichLog
+
+        from modbus_utility.ui.raw_terminal import RawTerminalScreen
+
+        app = ModbusUtilityApp(self.paths, simulate=True)
+        async with app.run_test(size=(150, 45)) as pilot:
+            await self._connect(app, CommunicationMode.RAW_TCP)
+            await pilot.press("f4")
+            await pilot.pause()
+            rt = app.screen
+            self.assertIsInstance(rt, RawTerminalScreen)
+            log = rt.query_one("#rt-view", RichLog)
+
+            def lines() -> str:
+                return "\n".join(str(line.text) for line in log.lines)
+
+            rt.query_one("#tx", Input).value = "zz"
+            await pilot.pause()
+            self.assertIn("✖", str(rt.query_one("#tx-preview").render()))
+            rt.query_one("#tx", Input).value = "3F C0 00 00"
+            await pilot.press("enter")
+            await self._wait(pilot, lambda: "RX [   4] 3F C0 00 00" in lines())
+            self.assertIn("TX [   4] 3F C0 00 00", lines())
+            rt.query_one("#view", Select).value = "float32"
+            await self._wait(pilot, lambda: "RX [   4] 1.5" in lines())
+            self.assertIn("RX [   4] 1.5", lines())
+            rt.query_one("#tx_format", Select).value = "ascii"
+            rt.query_one("#line_end", Select).value = "crlf"
+            rt.query_one("#tx_checksum", Select).value = "sum8"
+            rt.query_one("#tx", Input).value = "AT"
+            await pilot.pause()
+            self.assertIn("41 54 0D 0A AC", str(rt.query_one("#tx-preview").render()))
+            await pilot.press("enter")
+            rt.query_one("#view", Select).value = "ascii"
+            await self._wait(pilot, lambda: "RX [   5] AT\\r\\n\\xAC" in lines())
+            self.assertIn("RX [   5] AT\\r\\n\\xAC", lines())
+            self.assertIn("RX 9 B / 2 pkt", str(rt.query_one("#rt-counters").render()))
+            await pilot.press("up")
+            self.assertEqual(rt.query_one("#tx", Input).value, "AT")
+            await pilot.press("ctrl+l")
+            await pilot.pause()
+            self.assertEqual(lines(), "")
+            self.assertIn("RX 0 B", str(rt.query_one("#rt-counters").render()))
 
 
 if __name__ == "__main__":

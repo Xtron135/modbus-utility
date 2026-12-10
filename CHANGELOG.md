@@ -4,6 +4,30 @@ All notable changes to Modbus Utility are documented here.
 Dependency changes MUST be recorded in the "Dependencies" section of each release
 (see docs/DEPENDENCY_MANAGEMENT.md).
 
+## [0.6.0] - 2026-12-10 - Stage 6: Raw communication
+
+### Added
+- Raw communication terminal (F4) for RAW RS485, RAW RS232 and RAW TCP. Modbus connections work too, with a note.
+- Transmit formats: HEX, ASCII, UTF-8 (escapes `\r \n \t \xHH`), decimal bytes, binary.
+  - Optional line ending (CR, LF, CR LF) and an optional appended checksum (any built-in algorithm).
+  - Live byte preview with precise input errors.
+  - Enter sends; Up/Down recalls the command history.
+- Receive views: HEX, ASCII, UTF-8, decimal, binary, UINT8/INT8, UINT16/INT16, UINT32/INT32, FLOAT32, FLOAT64.
+  - Byte order (AB/BA) and word order (normal/swapped) give ABCD, DCBA, BADC and CDAB layouts.
+  - Optional HEX alongside the decoded view.
+  - Incomplete trailing bytes are shown, not dropped.
+- Original bytes are always kept: switching views re-renders the whole history.
+- Received chunks are joined into packets by a configurable RX gap. The packet buffer size is configurable.
+- Timestamp on every packet; TX/RX byte and packet counters; clear log (Ctrl+L).
+- HEX ⇄ ASCII converter field.
+- Core modules `core/data_decoder.py` and `core/raw_session.py` (UI independent).
+
+### Removed
+- "Planned for a later stage" placeholder page: every menu key now opens its real page.
+
+### Dependencies
+- No changes.
+
 ## [0.5.0] - 2026-12-10 - Stage 5: Device profiles and HEX command builder
 
 ### Added

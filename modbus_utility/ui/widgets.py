@@ -9,8 +9,8 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical, VerticalScroll
-from textual.screen import ModalScreen, Screen
-from textual.widgets import Footer, Header, Markdown, RichLog, Static
+from textual.screen import ModalScreen
+from textual.widgets import Markdown, RichLog, Static
 
 @dataclass(frozen=True)
 class Event:
@@ -156,7 +156,7 @@ HELP_TEXT = """\
 | **F1** | This help |
 | **F2** | Connection configuration for the selected mode |
 | **F3** | Modbus device scanner |
-| **F4** | Raw communication *(Stage 6)* |
+| **F4** | Raw communication terminal (Enter sends, Up/Down history, Ctrl+L clear) |
 | **F5** | Refresh (re-detect serial ports) |
 | **F6** | Device profile library (Ctrl+N new, Ctrl+E edit, Ctrl+D duplicate, Del delete, Ctrl+O import, Ctrl+W export) |
 | **F7** | HEX command builder (Ctrl+B build, Ctrl+R send) |
@@ -201,6 +201,14 @@ unless you tick the box. The HEX builder turns a template such as
 `[CURRENT_ID] 41 [PASSWORD] [NEW_ID] [CRC16]` into bytes, shows each field,
 and can send it over the current connection after confirmation.
 
+## Raw terminal (F4)
+Connect in RAW RS485 / RS232 / TCP (any connected mode works). Type data in
+HEX, ASCII/UTF-8 (escapes \\r \\n \\xHH), decimal or binary, optionally add a
+line ending and a checksum, and press Enter. Received bytes are grouped into
+packets by the RX gap and can be viewed as HEX, ASCII, UTF-8, decimal, binary,
+(U)INT8/16/32 or FLOAT32/64 with byte and word order; the original bytes are
+kept, so switching views loses nothing.
+
 ## Connecting
 Open a mode's configuration page, check the settings and press **F8**. The
 status bar turns green when the port/socket is open. For serial modes an open
@@ -229,29 +237,3 @@ class HelpScreen(ModalScreen[None]):
 
     def action_dismiss(self, result: None = None) -> None:  # type: ignore[override]
         self.dismiss(None)
-
-
-PLANNED_FEATURES: dict[str, tuple[int, str]] = {
-    "raw": (6, "Raw RS485 / RS232 / TCP terminal: HEX, ASCII, UTF-8 and decimal TX, "
-               "decoded RX (INT/UINT/FLOAT, byte & word order), timestamps, counters."),
-}
-
-
-class PlannedFeatureScreen(Screen[None]):
-    """Shown for menu entries that belong to a later development stage."""
-
-    BINDINGS = [Binding("escape", "app.pop_screen", "Back")]
-
-    def __init__(self, feature: str, title: str) -> None:
-        super().__init__()
-        self.feature = feature
-        self.feature_title = title
-
-    def compose(self) -> ComposeResult:
-        stage, text = PLANNED_FEATURES[self.feature]
-        yield Header()
-        with Vertical(id="planned"):
-            yield Static(f"[b]{self.feature_title}[/b]", classes="page-title")
-            yield Static(f"Planned for development [b]Stage {stage}[/b]. Not available in this build.\n\n{text}")
-            yield Static("\nPress [b]Esc[/b] to go back.", classes="dim")
-        yield Footer()

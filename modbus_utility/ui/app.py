@@ -23,7 +23,7 @@ from ..core.modes import CommunicationMode
 from ..core.transport import LinkError, TrafficRecord
 from .configuration import ConfigurationScreen
 from .main_menu import MainMenuScreen
-from .widgets import ConnectionStatus, Event, EventLog, HelpScreen, PlannedFeatureScreen, TrafficMonitor
+from .widgets import ConnectionStatus, Event, EventLog, HelpScreen, TrafficMonitor
 
 log = logging.getLogger("modbus_utility")
 
@@ -62,7 +62,7 @@ class ModbusUtilityApp(App[int]):
         Binding("f1", "help", "Help"),
         Binding("f2", "configure", "Config"),
         Binding("f3", "scan", "Scan"),
-        Binding("f4", "planned('raw', 'Raw Communication')", "Raw"),
+        Binding("f4", "raw", "Raw"),
         Binding("f5", "refresh", "Refresh"),
         Binding("f6", "profiles", "Profiles"),
         Binding("f7", "builder", "Builder"),
@@ -148,11 +148,15 @@ class ModbusUtilityApp(App[int]):
             if self.connection.connected:
                 self.refresh_status()
             return
-        pending, self._pending_traffic = self._pending_traffic[-500:], []
+        everything, self._pending_traffic = self._pending_traffic, []
+        pending = everything[-500:]
         for screen in self.screen_stack:
             for monitor in screen.query(TrafficMonitor):
                 for record in pending:
                     monitor.add_record(record)
+            batch = getattr(screen, "traffic_batch", None)
+            if batch is not None:
+                batch(everything)  # the raw terminal needs every chunk (counters, packets)
         self.refresh_status()
 
     def refresh_status(self) -> None:
@@ -263,10 +267,13 @@ class ModbusUtilityApp(App[int]):
         self._leave_to_menu_level()
         self.push_screen(HexBuilderScreen())
 
-    def action_planned(self, feature: str, title: str) -> None:
-        if isinstance(self.screen, PlannedFeatureScreen):
-            self.pop_screen()
-        self.push_screen(PlannedFeatureScreen(feature, title))
+    def action_raw(self) -> None:
+        from .raw_terminal import RawTerminalScreen
+
+        if isinstance(self.screen, RawTerminalScreen):
+            return
+        self._leave_to_menu_level()
+        self.push_screen(RawTerminalScreen())
 
     def action_refresh(self) -> None:
         screen = self.screen
