@@ -1,0 +1,42 @@
+/* Modbus Utility - Textual stylesheet */
+
+Screen { background: $background; }
+
+.dim { color: $text-muted; }
+.page-title { color: $accent; margin: 1 0 1 0; }
+
+/* ---------- main menu ---------- */
+#menu-body { height: 1fr; }
+#menu-left { width: 1fr; min-width: 36; padding: 0 1; }
+#banner {
+    content-align: center middle;
+    height: 3;
+    color: $accent;
+    text-style: bold;
+    border: heavy $accent;
+    margin: 1 0 0 0;
+}
+#mode-list { height: auto; max-height: 12; margin: 1 0; border: round $primary; }
+#mode-details {
+    width: 1fr;
+    padding: 1 2;
+    margin: 1 1 0 0;
+    border: round $secondary;
+    border-title-color: $secondary;
+}
+MainMenuScreen.narrow #menu-body { layout: vertical; }
+MainMenuScreen.narrow #mode-details { height: auto; margin: 0 1; }
+MainMenuScreen.narrow #banner { height: 3; }
+
+/* ---------- configuration ---------- */
+#config-form { padding: 0 2; }
+#form-buttons { height: auto; margin: 1 0; }
+#form-buttons Button { margin-right: 2; }
+#form-message { height: auto; margin: 0 0 0 22; }
+.msg-ok { color: $success; }
+.msg-warn { color: $warning; }
+.msg-error { color: $error; }
+#rescan { width: auto; min-width: 14; margin-left: 1; }
+
+/* ---------- planned feature pages ---------- */
+#planned { padding: 1 4; }

@@ -1,0 +1,12 @@
+# Constraints used ONLY when regenerating requirements-lock.txt
+# (see docs/DEPENDENCY_MANAGEMENT.md). They hold transitive dependencies on
+# mature releases instead of whatever happened to be newest on lock day.
+# Each pin must satisfy the ranges declared by textual/rich.
+markdown-it-py==4.0.0
+mdit-py-plugins==0.5.0
+linkify-it-py==2.0.3
+uc-micro-py==1.0.3
+mdurl==0.1.2
+pygments==2.20.0
+platformdirs==4.5.1
+typing-extensions==4.15.0
