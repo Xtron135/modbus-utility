@@ -43,7 +43,12 @@ class AlreadyConnectedError(LinkError):
     pass
 
 
-def create_link(mode: CommunicationMode, settings: ConnectionSettings) -> Link:
+def create_link(mode: CommunicationMode, settings: ConnectionSettings, simulate: bool = False) -> Link:
+    if simulate:
+        from .simulator import SimulatedLink
+
+        kind = {CommunicationMode.MODBUS_RTU: "rtu", CommunicationMode.MODBUS_TCP: "tcp"}.get(mode, "echo")
+        return SimulatedLink(kind, settings.summary())
     if mode.is_serial:
         if not isinstance(settings, SerialSettings):
             raise TypeError("serial mode needs SerialSettings")
@@ -54,7 +59,8 @@ def create_link(mode: CommunicationMode, settings: ConnectionSettings) -> Link:
 
 
 class ConnectionManager:
-    def __init__(self) -> None:
+    def __init__(self, simulate: bool = False) -> None:
+        self.simulate = simulate
         self.state = ConnectionState.DISCONNECTED
         self.mode: CommunicationMode | None = None
         self.settings: ConnectionSettings | None = None
@@ -105,7 +111,7 @@ class ConnectionManager:
         if errors:
             raise LinkError("invalid settings: " + "; ".join(errors))
         self.mode, self.settings = mode, settings
-        link = create_link(mode, settings)
+        link = create_link(mode, settings, self.simulate)
         for cb in self._traffic_listeners:
             link.add_traffic_listener(cb)
         link.add_lost_listener(self._on_lost)
@@ -133,7 +139,7 @@ class ConnectionManager:
         notes = list(getattr(link, "notes", []))
         if isinstance(link, TcpLink) and link.peer:
             notes.append(f"connected to {link.peer}")
-        if mode.is_serial:
+        if mode.is_serial and not self.simulate:
             notes.append("serial port opened - a Modbus/RS485 device is only confirmed by a reply")
         self._set_state(ConnectionState.CONNECTED, f"{mode.title}: {link.description}")
         return notes

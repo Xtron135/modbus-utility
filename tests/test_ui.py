@@ -406,5 +406,103 @@ class ScannerUiTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(app.connection.connected, "multi-host scans use their own connections")
 
 
+@unittest.skipIf(textual is None, "textual not installed - run inside .venv")
+class SimulationUiTests(unittest.IsolatedAsyncioTestCase):
+    """Stage 4-6 pages driven end to end against the built-in simulator (--simulate)."""
+
+    def setUp(self) -> None:
+        from modbus_utility.core.simulator import reset_simulation
+
+        reset_simulation()
+        self.addCleanup(reset_simulation)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.paths = DataPaths(Path(self.tmp.name))
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    async def _wait(self, pilot, predicate, tries: int = 100) -> None:
+        for _ in range(tries):
+            if predicate():
+                return
+            await pilot.pause(0.05)
+
+    async def _connect(self, app, mode) -> None:
+        self.assertTrue(await app.connect_mode(mode, app.settings.for_mode(mode)))
+
+    async def test_scan_then_change_id_with_password(self) -> None:
+        from textual.widgets import RichLog
+
+        from modbus_utility.ui.scanner import ScannerScreen
+        from modbus_utility.ui.unit_id import UnitIdScreen
+        from modbus_utility.ui.widgets import ConfirmScreen
+
+        app = ModbusUtilityApp(self.paths, simulate=True)
+        async with app.run_test(size=(140, 45)) as pilot:
+            await self._connect(app, CommunicationMode.MODBUS_RTU)
+            self.assertIn("SIMULATED", app.connection.link.description)
+            await pilot.press("f3")
+            await pilot.pause()
+            scanner = app.screen
+            self.assertIsInstance(scanner, ScannerScreen)
+            scanner.query_one("#end_unit", Input).value = "20"
+            scanner.query_one("#timeout", Input).value = "50"
+            await pilot.press("ctrl+r")
+            await self._wait(pilot, lambda: scanner.scanner is None and app.scan_summary is not None
+                             and app.scan_summary.done == 20)
+            self.assertEqual(sorted(r.unit for r in app.scan_results if r.confirmed), [1, 5, 17])
+            await pilot.press("ctrl+o")  # only responding rows: 1, 5, 17
+            await pilot.pause()
+            scanner.query_one("#scan-table").move_cursor(row=1)
+            await pilot.press("ctrl+u")
+            await pilot.pause()
+            screen = app.screen
+            self.assertIsInstance(screen, UnitIdScreen)
+            self.assertEqual(screen.query_one("#current_id", Input).value, "5")
+            screen.query_one("#profile", Select).value = "Example - Password unlock then save"
+            await pilot.pause()
+            screen.query_one("#new_id", Input).value = "17"
+            screen.query_one("#password", Input).value = "1234"
+            await pilot.press("ctrl+b")
+            await pilot.pause()
+            preview = str(screen.query_one("#uid-preview").render())
+            self.assertIn("DUPLICATE", preview)  # 17 was found by the scan
+            self.assertIn("** **", preview)
+            self.assertNotIn("12 34", preview)
+            # duplicate: cancel at the confirmation
+            await pilot.press("ctrl+r")
+            await self._wait(pilot, lambda: isinstance(app.screen, ConfirmScreen))
+            self.assertIn("ALREADY ANSWERS", str(app.screen.query_one("Static").render()))
+            await pilot.press("n")
+            await self._wait(pilot, lambda: not screen.busy)
+            log = "\n".join(str(line.text) for line in screen.query_one("#uid-log", RichLog).lines)
+            self.assertIn("nothing was sent", log)
+            # now a free ID, confirm
+            screen.query_one("#new_id", Input).value = "77"
+            await pilot.press("ctrl+r")
+            await self._wait(pilot, lambda: isinstance(app.screen, ConfirmScreen))
+            await pilot.press("y")
+            await self._wait(pilot, lambda: not screen.busy and screen.executor is None, tries=200)
+            log = "\n".join(str(line.text) for line in screen.query_one("#uid-log", RichLog).lines)
+            self.assertIn("VERIFIED", log)
+            self.assertEqual(screen.query_one("#current_id", Input).value, "77")
+            text = app.log_file.read_text()
+            self.assertIn("5 -> 77: verified", text)
+            self.assertNotIn("12 34", text)  # password never logged
+            self.assertNotIn("1234", text)
+            for record in app.traffic:
+                self.assertNotIn("12 34", record.hex())
+
+    async def test_unit_id_requires_connection(self) -> None:
+        app = ModbusUtilityApp(self.paths, simulate=True)
+        async with app.run_test(size=(140, 45)) as pilot:
+            await pilot.press("f9")
+            await pilot.pause()
+            app.screen.query_one("#new_id", Input).value = "3"
+            await pilot.press("ctrl+b")
+            await pilot.pause()
+            self.assertIn("not connected", str(app.screen.query_one("#uid-preview").render()))
+
+
 if __name__ == "__main__":
     unittest.main()

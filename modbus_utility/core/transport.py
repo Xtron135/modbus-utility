@@ -35,6 +35,13 @@ class TrafficRecord:
     direction: str  # "TX" | "RX"
     data: bytes
     note: str = ""
+    #: (start, end) byte ranges holding secrets (passwords) - displays show them as **
+    masked: tuple[tuple[int, int], ...] = ()
+
+    def hex(self, mask: bool = True) -> str:
+        from .command_builder import masked_hex
+
+        return masked_hex(self.data, self.masked if mask else ())
 
 
 @dataclass
@@ -86,6 +93,9 @@ PORT_REGISTRY = _PortRegistry()
 class Link(ABC):
     """Asynchronous byte link. Must be used from one asyncio event loop."""
 
+    #: unread received bytes kept for read_some(); older bytes are dropped beyond this
+    max_buffer = 1_048_576
+
     def __init__(self) -> None:
         self.stats = LinkStats()
         self._rx_buffer = bytearray()
@@ -94,6 +104,8 @@ class Link(ABC):
         self._lost_listeners: list[LostListener] = []
         self._open = False
         self._loop: asyncio.AbstractEventLoop | None = None
+        #: secrets being sent right now; their echo in received data is masked in traffic records
+        self.rx_secrets: tuple[bytes, ...] = ()
 
     # ------------------------------------------------------------------ public API
     @property
@@ -124,13 +136,14 @@ class Link(ABC):
         self._open = False
         await self._close_impl()
 
-    async def write(self, data: bytes, note: str = "") -> None:
+    async def write(self, data: bytes, note: str = "",
+                    masked: tuple[tuple[int, int], ...] = ()) -> None:
         if not self._open:
             raise LinkClosedError("link is not open")
         await self._write_impl(bytes(data))
         self.stats.tx_bytes += len(data)
         self.stats.tx_chunks += 1
-        self._emit(TrafficRecord(datetime.now(), "TX", bytes(data), note))
+        self._emit(TrafficRecord(datetime.now(), "TX", bytes(data), note, tuple(masked)))
 
     def clear_input(self) -> bytes:
         """Discard (and return) any unread received bytes."""
@@ -161,11 +174,19 @@ class Link(ABC):
         if not data:
             return
         self._rx_buffer.extend(data)
+        if len(self._rx_buffer) > self.max_buffer:
+            # nobody is reading (e.g. raw terminal only watches traffic): keep the newest bytes
+            del self._rx_buffer[:len(self._rx_buffer) - self.max_buffer]
         self.stats.rx_bytes += len(data)
         self.stats.rx_chunks += 1
         if self._rx_event:
             self._rx_event.set()
-        self._emit(TrafficRecord(datetime.now(), "RX", bytes(data)))
+        masked: tuple[tuple[int, int], ...] = ()
+        if self.rx_secrets:
+            from .command_builder import secret_ranges
+
+            masked = secret_ranges(bytes(data), self.rx_secrets)
+        self._emit(TrafficRecord(datetime.now(), "RX", bytes(data), "", masked))
 
     def _on_lost(self, reason: str) -> None:
         """Called on the event loop thread when the link dies unexpectedly."""

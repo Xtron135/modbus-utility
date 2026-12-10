@@ -101,7 +101,7 @@ class TrafficMonitor(RichLog):
         line.append(record.time.strftime("%H:%M:%S.%f")[:-3] + " ", style="dim")
         line.append(f"{record.direction} ", style="bold green" if record.direction == "TX" else "bold cyan")
         line.append(f"[{len(record.data):>3}] ", style="dim")
-        line.append(record.data.hex(" ").upper())
+        line.append(record.hex(mask=True))
         if record.note:
             line.append(f"  {record.note}", style="italic dim")
         self.write(line)
@@ -114,7 +114,8 @@ class ConfirmScreen(ModalScreen[bool]):
     DEFAULT_CSS = """
     ConfirmScreen { align: center middle; }
     ConfirmScreen > Vertical {
-        width: 64; height: auto; border: thick $warning; background: $surface; padding: 1 2;
+        width: 80%; max-width: 100; min-width: 50; height: auto; max-height: 90%;
+        border: thick $warning; background: $surface; padding: 1 2;
     }
     ConfirmScreen Horizontal { height: auto; margin-top: 1; }
     ConfirmScreen Button { margin-right: 2; }
@@ -160,6 +161,7 @@ HELP_TEXT = """\
 | **F6** | Device profiles *(Stage 5)* |
 | **F7** | HEX command builder *(Stage 5)* |
 | **F8** | Connect (on a configuration page) |
+| **F9** | Unit ID manager (change a device's Modbus Unit ID) |
 | **F10** | Disconnect |
 | **Ctrl+P** | Connection profiles (on a configuration page) |
 | **Ctrl+T** | Modbus test read (on a Modbus configuration page) |
@@ -179,6 +181,16 @@ Connect in MODBUS RTU or MODBUS TCP first (or enter a TCP host list), set the
 Unit ID range and press **Ctrl+R**. **Ctrl+X** stops, **Ctrl+E** exports CSV.
 CONFIRMED = valid reply or Modbus exception; UNVERIFIED = garbled/CRC/wrong-unit
 reply. A confirmed ID is not proof of a separate physical device.
+
+## Unit ID manager (F9)
+Connect in MODBUS RTU/TCP, enter the current and new Unit ID, pick a device
+profile and press **Ctrl+B** to preview the exact bytes (passwords shown as
+`**`). **Ctrl+R** checks that the new ID is free, asks for confirmation, sends
+the profile's commands and then verifies that the device answers at the new
+ID. Success is only reported after that verification. **Ctrl+F** verifies
+again (e.g. after a power cycle). From the scanner, **Ctrl+U** opens this page
+for the highlighted Unit ID. There is no standard Modbus ID-change command:
+the registers/packets always come from the profile and the device manual.
 
 ## Connecting
 Open a mode's configuration page, check the settings and press **F8**. The

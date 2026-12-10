@@ -15,6 +15,7 @@ from textual.binding import Binding
 from .. import APP_NAME, __version__
 from ..config.paths import DataPaths
 from ..config.connection_profiles import ConnectionProfileStore
+from ..config.device_profiles import DeviceProfileStore, examples_dir
 from ..config.settings import ConnectionSettings, SettingsStore
 from ..core.device_scanner import ScanResult, ScanSummary
 from ..core.connection_manager import ConnectionManager, ConnectionState, StateChange
@@ -65,13 +66,17 @@ class ModbusUtilityApp(App[int]):
         Binding("f5", "refresh", "Refresh"),
         Binding("f6", "planned('profiles', 'Device Profiles')", "Devices"),
         Binding("f7", "planned('builder', 'HEX Command Builder')", "Builder"),
+        Binding("f9", "unit_id", "Change ID"),
         Binding("f10", "disconnect", "Disconnect"),
         Binding("q", "quit", "Quit"),
         Binding("ctrl+q", "quit", "Quit", show=False, priority=True),
     ]
 
-    def __init__(self, data_paths: DataPaths | None = None) -> None:
+    def __init__(self, data_paths: DataPaths | None = None, simulate: bool = False) -> None:
         super().__init__()
+        self.simulate = simulate
+        if simulate:
+            self.sub_title = f"v{__version__}  ·  SIMULATION MODE"
         self.data_paths = (data_paths or DataPaths.default()).ensure()
         self.log_file = setup_logging(self.data_paths.logs_dir)
         self.store = SettingsStore(self.data_paths.settings_file)
@@ -80,10 +85,11 @@ class ModbusUtilityApp(App[int]):
             CommunicationMode.from_key(self.settings.last_mode) if self.settings.last_mode else None
         )
         self.events: list[Event] = []
-        self.connection = ConnectionManager()
+        self.connection = ConnectionManager(simulate=simulate)
         self.connection.add_state_listener(self._on_connection_state)
         self.connection.add_traffic_listener(self._on_traffic)
         self.profiles = ConnectionProfileStore(self.data_paths.connections_dir)
+        self.device_profiles = DeviceProfileStore(self.data_paths.profiles_dir, examples_dir())
         self.traffic: deque[TrafficRecord] = deque(maxlen=2000)
         self._pending_traffic: list[TrafficRecord] = []
         self.scan_results: list[ScanResult] = []
@@ -95,6 +101,9 @@ class ModbusUtilityApp(App[int]):
         self.push_screen(MainMenuScreen())
         log.info("%s %s started; data dir %s", APP_NAME, __version__, self.data_paths.root)
         self.log_event(f"{APP_NAME} v{__version__} ready. Data folder: {self.data_paths.root}", "ok")
+        if self.simulate:
+            self.log_event("SIMULATION MODE: all modes connect to virtual devices (Modbus units 1, 5, 17; "
+                           "raw modes echo). No real port or socket is opened.", "warn")
         for warning in self._load_warnings:
             self.log_event(f"Settings: {warning}", "warn")
 
@@ -222,9 +231,21 @@ class ModbusUtilityApp(App[int]):
 
         if isinstance(self.screen, ScannerScreen):
             return
-        if not isinstance(self.screen, (MainMenuScreen, ConfigurationScreen)):
-            self.pop_screen()
+        self._leave_to_menu_level()
         self.push_screen(ScannerScreen())
+
+    def _leave_to_menu_level(self) -> None:
+        """Pop feature pages so a new one opens above the menu/configuration page."""
+        while len(self.screen_stack) > 2 and not isinstance(self.screen, (MainMenuScreen, ConfigurationScreen)):
+            self.pop_screen()
+
+    def action_unit_id(self, unit: int | None = None) -> None:
+        from .unit_id import UnitIdScreen
+
+        if isinstance(self.screen, UnitIdScreen):
+            return
+        self._leave_to_menu_level()
+        self.push_screen(UnitIdScreen(unit))
 
     def action_planned(self, feature: str, title: str) -> None:
         if isinstance(self.screen, PlannedFeatureScreen):
@@ -258,10 +279,11 @@ class ModbusUtilityApp(App[int]):
 def run_app(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="main.py", add_help=False)
     parser.add_argument("--data-dir", type=Path, help="use this folder for settings/profiles/logs")
+    parser.add_argument("--simulate", action="store_true", help="virtual devices instead of real ports")
     args, unknown = parser.parse_known_args(argv or [])
     if unknown:
         print(f"Unknown arguments: {' '.join(unknown)}  (see: main.py --help)")
         return 2
     paths = DataPaths(args.data_dir.expanduser()) if args.data_dir else None
-    result = ModbusUtilityApp(paths).run()
+    result = ModbusUtilityApp(paths, simulate=args.simulate).run()
     return result or 0

@@ -63,3 +63,16 @@ MainMenuScreen.narrow #banner { height: 3; }
 ScannerScreen #traffic { height: 7; }
 ScannerScreen.narrow #scan-body { layout: vertical; }
 ScannerScreen.narrow #scan-form { width: 1fr; height: 22; border-right: none; }
+
+/* ---------- stage 4: unit id manager ---------- */
+#uid-body { height: 1fr; }
+#uid-form { width: 56; padding: 0 1; border-right: vkey $primary-darken-2; }
+#uid-right { width: 1fr; padding: 0 1; }
+#uid-preview-box { height: 1fr; border: round $warning; padding: 0 1; }
+#uid-log { height: 12; border: round $primary-darken-2; }
+#uid-profile { height: auto; margin: 1 0 0 0; }
+.button-row { height: auto; margin-top: 1; }
+.button-row Button { margin-right: 1; }
+UnitIdScreen #traffic { height: 7; }
+UnitIdScreen.narrow #uid-body { layout: vertical; }
+UnitIdScreen.narrow #uid-form { width: 1fr; height: 20; border-right: none; }
