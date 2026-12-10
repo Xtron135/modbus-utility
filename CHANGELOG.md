@@ -27,7 +27,7 @@ Dependency changes MUST be recorded in the "Dependencies" section of each releas
   Modbus "test read" panel (Ctrl+T) showing TX/RX HEX, timing and decoded values,
   traffic monitor, connection profile manager (Ctrl+P), confirmation dialogs.
 - Tests: client verified against pymodbus' server over TCP and over a virtual serial
-  cable (ptys), scripted faulty devices, manager/profile/UI tests (110+ tests).
+  cable (ptys), scripted faulty devices, manager/profile/UI tests (102 tests in total).
 - docs/COMMUNICATION_PROTOCOLS.md.
 
 ### Changed
