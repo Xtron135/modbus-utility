@@ -13,7 +13,7 @@ run.sh / run.bat ─► main.py ─► modbus_utility.setup.bootstrap ──(val
 |---|---|---|
 | `modbus_utility.setup` | First-run setup manager. **Standard library only** - runs with the system Python before dependencies exist. | stdlib |
 | `modbus_utility.config` | Settings dataclasses, validation, atomic JSON persistence, user-data paths. Stdlib only. | `core.modes` |
-| `modbus_utility.core` | Communication layer (modes, serial port discovery; connections, scanner, ID manager in later stages). Never imports UI code. | `config`, third-party protocol libs |
+| `modbus_utility.core` | Communication layer: links (`transport`, `raw_serial`, `raw_tcp`), Modbus framing/client, connection manager, serial port discovery. Never imports UI code. | `config`, pyserial |
 | `modbus_utility.ui` | Textual screens/widgets. No protocol logic; blocking work runs in Textual workers (threads/async). | everything above |
 
 ## Startup sequence
@@ -37,7 +37,25 @@ run.sh / run.bat ─► main.py ─► modbus_utility.setup.bootstrap ──(val
   event log. Adds the `narrow` class below 90 columns (stacked layout).
 * `ConfigurationScreen(mode)` - serial or TCP form, validation, save; serial
   ports are enumerated in a worker thread.
-* `HelpScreen` (modal), `PlannedFeatureScreen` (features of later stages).
+* `ConnectionProfilesScreen` (modal) - save/load/delete named connection settings.
+* `HelpScreen`, `ConfirmScreen` (modals), `PlannedFeatureScreen` (features of later stages).
+
+## Communication layer (Stage 2)
+
+```
+UI (ConfigurationScreen) ──► ConnectionManager ──► Link (SerialLink | TcpLink) ──► port / socket
+                                   │                    ▲  TrafficRecord (TX/RX raw bytes)
+                                   └─► ModbusClient ────┘  (RTU or TCP framing, modbus_protocol)
+```
+
+* `Link` = raw bytes only; reader thread (serial) or asyncio task (TCP) feeds an
+  RX buffer; listeners get every chunk unchanged (traffic monitor, later the raw terminal).
+* `ModbusClient` serialises transactions with an asyncio lock and returns a
+  `TransactionResult` (raw TX/RX, timing, status) instead of raising for device problems.
+* `ConnectionManager` owns the one active link, broadcasts `StateChange`s and
+  turns an unexpected link death into the `lost` state.
+* All of it runs on Textual's event loop; the UI starts connect/test operations as
+  workers so the interface never freezes.
 
 ## Persistence
 

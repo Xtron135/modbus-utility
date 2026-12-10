@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from rich.markup import escape
 from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -21,9 +22,11 @@ from ..config.settings import (
     TcpSettings,
     default_settings_for,
 )
+from ..core.modbus_client import TransactionResult
+from ..core.modbus_protocol import READ_FUNCTIONS
 from ..core.modes import CommunicationMode
 from ..core.serial_ports import SerialPortInfo, list_serial_ports
-from .widgets import ConnectionStatus
+from .widgets import ConnectionStatus, TrafficMonitor
 
 if TYPE_CHECKING:
     from .app import ModbusUtilityApp
@@ -69,6 +72,9 @@ class ConfigurationScreen(Screen[None]):
     BINDINGS = [
         Binding("escape", "back", "Back"),
         Binding("ctrl+s", "save", "Save"),
+        Binding("f8", "connect", "Connect"),
+        Binding("ctrl+p", "profiles", "Profiles"),
+        Binding("ctrl+t", "test_read", "Test read", show=False),
         Binding("f5", "refresh", "Refresh ports", show=False),
     ]
 
@@ -95,15 +101,33 @@ class ConfigurationScreen(Screen[None]):
                 yield from self._compose_tcp(settings)
             yield Static("", id="form-message")
             with Horizontal(id="form-buttons"):
-                yield Button("Save  (Ctrl+S)", id="save", variant="primary")
+                yield Button("Connect (F8)", id="connect", variant="success")
+                yield Button("Disconnect (F10)", id="disconnect", variant="error")
+                yield Button("Save (Ctrl+S)", id="save", variant="primary")
+                yield Button("Profiles (Ctrl+P)", id="profiles")
                 yield Button("Defaults", id="defaults")
-                yield Button("Back  (Esc)", id="back")
-            yield Static(
-                "Connect / Disconnect is added in Stage 2 (connection management). "
-                "Settings saved here are used by it.",
-                classes="dim",
-            )
+                yield Button("Back (Esc)", id="back")
+            if self.mode.is_modbus:
+                yield from self._compose_test()
+        yield TrafficMonitor(id="traffic")
         yield Footer()
+
+    def _compose_test(self) -> ComposeResult:
+        unit_hint = "1-247" if self.mode is CommunicationMode.MODBUS_RTU else "0-255"
+        yield Static("[b]Connection test[/b] - read registers to confirm a device answers "
+                     "(read-only, nothing is written)", classes="section-title")
+        with Horizontal(id="test-row"):
+            yield Label("Unit ID")
+            yield Input("1", id="test-unit", type="integer", placeholder=unit_hint)
+            yield Label("Function")
+            yield Select([(f"{int(fc):02d} {name}", int(fc)) for fc, (name, _) in READ_FUNCTIONS.items()],
+                         value=3, allow_blank=False, id="test-fc")
+            yield Label("Address")
+            yield Input("0", id="test-address", type="integer")
+            yield Label("Count")
+            yield Input("1", id="test-count", type="integer")
+            yield Button("Test read (Ctrl+T)", id="test", variant="primary")
+        yield Static("", id="test-result")
 
     def _compose_serial(self, s: SerialSettings) -> ComposeResult:
         yield FormRow(
@@ -129,8 +153,7 @@ class ConfigurationScreen(Screen[None]):
 
     def on_mount(self) -> None:
         self.sub_title = self.mode.title
-        settings = self.mu_app.settings.for_mode(self.mode)
-        self.query_one("#status", ConnectionStatus).show(self.mode.title, settings.summary())
+        self.mu_app.refresh_status()
         if self.mode.is_serial:
             self.action_refresh()
         first = self.query("Input, Select").first()
@@ -226,7 +249,7 @@ class ConfigurationScreen(Screen[None]):
         except (OSError, ValueError) as exc:
             self._message(f"Could not save settings: {exc}", "error")
             return
-        self.query_one("#status", ConnectionStatus).show(self.mode.title, settings.summary())
+        self.mu_app.refresh_status()
 
     def action_defaults(self) -> None:
         """Reset the form fields (not the saved file) to defaults."""
@@ -250,9 +273,94 @@ class ConfigurationScreen(Screen[None]):
     def action_back(self) -> None:
         self.app.pop_screen()
 
+    # ------------------------------------------------------------------ connect / test
+    def action_connect(self) -> None:
+        # Connecting can take up to the connect timeout: run it as a worker so the UI stays live.
+        self.run_worker(self._connect(), group="connection", exclusive=True)
+
+    def action_test_read(self) -> None:
+        if self.mode.is_modbus:
+            self.run_worker(self._test_read(), group="test-read", exclusive=True)
+
+    async def _connect(self) -> None:
+        settings, errors = self.read_form()
+        if errors:
+            self._message("Cannot connect:\n• " + "\n• ".join(errors), "error")
+            return
+        # Remember what we connect with (same as Save), so the next start offers it again.
+        try:
+            self.mu_app.save_mode_settings(self.mode, settings)
+        except (OSError, ValueError) as exc:
+            self._message(f"Could not save settings: {exc}", "error")
+            return
+        self._message(f"Connecting to {settings.summary()} ...", "warn")
+        if await self.mu_app.connect_mode(self.mode, settings):
+            msg = "Connected."
+            if self.mode.is_serial:
+                msg += " Port is open - use the test read to confirm a device replies." if self.mode.is_modbus \
+                    else " Port is open."
+            self._message(msg, "ok")
+        else:
+            self._message(f"Connect failed: {self.mu_app.connection.last_error}", "error")
+
+    async def _test_read(self) -> None:
+        out = self.query_one("#test-result", Static)
+        cm = self.mu_app.connection
+        if not cm.connected or cm.mode is not self.mode or cm.modbus is None:
+            out.set_classes("msg-warn")
+            out.update(f"Not connected in {self.mode.title} mode - press F8 first.")
+            return
+        errors: list[str] = []
+        unit = _parse_int(self.query_one("#test-unit", Input).value, "Unit ID", errors)
+        address = _parse_int(self.query_one("#test-address", Input).value, "Address", errors)
+        count = _parse_int(self.query_one("#test-count", Input).value, "Count", errors)
+        function = int(self.query_one("#test-fc", Select).value)
+        try:
+            if errors:
+                raise ValueError("; ".join(errors))
+            result = await cm.modbus.read(unit, function, address, count)
+        except ValueError as exc:
+            out.set_classes("msg-error")
+            out.update(f"Invalid test request: {exc}")
+            return
+        out.set_classes("msg-ok" if result.ok else ("msg-warn" if result.device_responded else "msg-error"))
+        out.update(format_result(result))
+        level = "ok" if result.ok else ("warn" if result.device_responded else "error")
+        self.mu_app.log_event(
+            f"Test read unit {unit} FC{function:02d} @{address} x{count}: {result.status} "
+            f"({result.elapsed_ms:.0f} ms) {result.message}", level)
+
+    def action_profiles(self) -> None:
+        from .connection_profiles import ConnectionProfilesScreen
+
+        settings, errors = self.read_form()
+        self.app.push_screen(ConnectionProfilesScreen(self.mode, None if errors else settings))
+
     def on_button_pressed(self, event: Button.Pressed) -> None:
         actions = {"save": self.action_save, "defaults": self.action_defaults,
-                   "back": self.action_back, "rescan": self.action_refresh}
+                   "back": self.action_back, "rescan": self.action_refresh,
+                   "connect": self.action_connect, "test": self.action_test_read,
+                   "disconnect": self.app.action_disconnect, "profiles": self.action_profiles}
         handler = actions.get(event.button.id or "")
         if handler:
             handler()
+
+
+def format_result(result: TransactionResult) -> str:
+    """Human-readable test-read result (markup-safe)."""
+    lines = [
+        f"Status: {result.status.upper()}  ({result.elapsed_ms:.1f} ms)  {escape(result.message)}",
+        f"TX: {result.request.hex(' ').upper()}",
+        f"RX: {result.response.hex(' ').upper() or '(nothing)'}",
+    ]
+    if result.discarded:
+        lines.append(f"Discarded before request: {result.discarded.hex(' ').upper()}")
+    if result.ok:
+        if result.function in (1, 2):
+            lines.append("Bits: " + " ".join(str(v) for v in result.values))
+        else:
+            lines.append("Registers (dec): " + ", ".join(str(v) for v in result.values))
+            lines.append("Registers (hex): " + ", ".join(f"{v:04X}" for v in result.values))
+    elif result.status == "timeout":
+        lines.append("No reply: check unit ID, wiring (A/B), baud/parity and termination.")
+    return "\n".join(lines)

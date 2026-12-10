@@ -31,8 +31,9 @@ MainMenuScreen.narrow #banner { height: 3; }
 /* ---------- configuration ---------- */
 #config-form { padding: 0 2; }
 #form-buttons { height: auto; margin: 1 0; }
-#form-buttons Button { margin-right: 2; }
+#form-buttons Button { margin-right: 1; }
 #form-message { height: auto; margin: 0 0 0 22; }
+#config-form { height: 1fr; }
 .msg-ok { color: $success; }
 .msg-warn { color: $warning; }
 .msg-error { color: $error; }
@@ -40,3 +41,11 @@ MainMenuScreen.narrow #banner { height: 3; }
 
 /* ---------- planned feature pages ---------- */
 #planned { padding: 1 4; }
+
+/* ---------- stage 2: connection ---------- */
+.section-title { margin: 1 0 0 0; color: $accent; }
+#test-row { height: auto; }
+#test-row Label { padding: 1 1 0 1; }
+#test-unit, #test-address, #test-count { width: 10; }
+#test-fc { width: 34; }
+#test-result { height: auto; margin: 0 0 1 1; }

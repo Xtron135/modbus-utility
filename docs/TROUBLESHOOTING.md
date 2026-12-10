@@ -21,6 +21,31 @@
 | Linux: `Serial port access: WARN` / permission denied | `sudo usermod -aG dialout $USER`, then log out and in |
 | No ports detected | Check cable/driver (`dmesg`, Device Manager). You can still type the port name. Raspberry Pi UART: enable it with `raspi-config` (Interface Options → Serial Port, disable login shell) and use `/dev/serial0`. |
 
+## Connecting
+
+| Message | Meaning / fix |
+|---|---|
+| `... is in use by another program` | Close the other program (another terminal, SCADA, a second Modbus Utility). On Linux check `fuser /dev/ttyUSB0`. |
+| `... is already open in Modbus Utility` | Disconnect (F10) first. |
+| `cannot open ...: Permission denied` | Linux: add yourself to `dialout` (see above). |
+| `cannot open ...: No such file or directory` | Wrong port name or adapter unplugged - F5 to rescan. |
+| `connection ... refused` | Nothing listens on that IP/port (wrong port, service disabled). |
+| `timed out after N s` | Wrong IP, device off, different subnet, firewall. Check with `ping`. |
+| `cannot resolve host` | Typo in the host name or no DNS. Use the IP address. |
+| `RS485 RTS mode not supported ... on Windows` | Use *Automatic* direction, or *RTS high* (Windows cannot do RTS low). |
+| `cannot control RTS` | The port has no RTS line (e.g. virtual port); use *Automatic*. |
+| Status `CONNECTION LOST` | Adapter unplugged or remote side closed the socket. Press F10, fix, F8. |
+
+## Modbus test read
+
+| Status | Check |
+|---|---|
+| TIMEOUT | Unit ID, A/B wiring (swap A/B), baud rate, parity/stop bits, 120 Ω termination, RS485 direction setting, device powered |
+| CRC-ERROR | Baud/parity mismatch, noise, missing termination/bias, two devices with the same ID |
+| WRONG-UNIT | Another device answered; duplicate IDs or a gateway mapping |
+| EXCEPTION 02 | Device is there; the register address does not exist (addresses are 0-based on the wire: "40001" = holding register 0) |
+| EXCEPTION 0B | Gateway reached, but the serial device behind it did not answer |
+
 ## Terminal display
 
 * Use a terminal with at least 80×24 characters; below 90 columns the menu stacks vertically.

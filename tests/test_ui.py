@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 try:
     import textual  # noqa: F401
@@ -156,6 +157,145 @@ class TuiTests(unittest.IsolatedAsyncioTestCase):
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
             self.assertTrue(any(e.level == "warn" for e in app.events))
+
+
+
+@unittest.skipIf(textual is None, "textual not installed - run inside .venv")
+class ConnectionUiTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.paths = DataPaths(Path(self.tmp.name))
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    async def _open_tcp_page(self, pilot, app, port: int) -> None:
+        await pilot.press("2")
+        await pilot.pause()
+        app.screen.query_one("#host", Input).value = "127.0.0.1"
+        app.screen.query_one("#port", Input).value = str(port)
+
+    async def _wait(self, pilot, predicate, tries: int = 40) -> None:
+        for _ in range(tries):
+            if predicate():
+                return
+            await pilot.pause(0.05)
+
+    async def test_connect_test_read_disconnect(self) -> None:
+        from fakes import modbus_tcp_server
+
+        from modbus_utility.ui.widgets import ConnectionStatus, TrafficMonitor
+
+        async with modbus_tcp_server() as port:
+            app = ModbusUtilityApp(self.paths)
+            async with app.run_test(size=(130, 45)) as pilot:
+                await self._open_tcp_page(pilot, app, port)
+                await pilot.press("f8")
+                await self._wait(pilot, lambda: app.connection.connected)
+                self.assertTrue(app.connection.connected)
+                await pilot.pause(0.3)
+                self.assertIn("CONNECTED", str(app.screen.query_one(ConnectionStatus).render()))
+                app.screen.query_one("#test-count", Input).value = "3"
+                await pilot.press("ctrl+t")
+                await self._wait(pilot, lambda: "Status" in str(app.screen.query_one("#test-result").render()))
+                result = str(app.screen.query_one("#test-result").render())
+                self.assertIn("Status: OK", result)
+                self.assertIn("100, 101, 102", result)
+                await pilot.pause(0.3)
+                self.assertGreaterEqual(len(app.screen.query_one(TrafficMonitor).lines), 2)
+                await pilot.press("f10")
+                await self._wait(pilot, lambda: not app.connection.connected)
+                self.assertEqual(app.connection.state.value, "disconnected")
+                await pilot.press("escape", "q")
+                await pilot.pause()
+        # connecting also remembers the settings
+        data = json.loads(self.paths.settings_file.read_text())
+        self.assertEqual(data["modes"]["modbus_tcp"]["port"], port)
+
+    async def test_connect_failure_is_reported(self) -> None:
+        from fakes import free_tcp_port
+
+        app = ModbusUtilityApp(self.paths)
+        async with app.run_test(size=(130, 45)) as pilot:
+            await self._open_tcp_page(pilot, app, free_tcp_port())
+            await pilot.press("f8")
+            await self._wait(pilot, lambda: "failed" in str(app.screen.query_one("#form-message").render()))
+            self.assertIn("refused", str(app.screen.query_one("#form-message").render()))
+            self.assertFalse(app.connection.connected)
+            self.assertTrue(any(e.level == "error" and "connect failed" in e.message for e in app.events))
+
+    async def test_test_read_requires_connection(self) -> None:
+        app = ModbusUtilityApp(self.paths)
+        async with app.run_test(size=(130, 45)) as pilot:
+            await pilot.press("1")
+            await pilot.pause()
+            await pilot.press("ctrl+t")
+            await self._wait(pilot, lambda: "F8" in str(app.screen.query_one("#test-result").render()))
+            self.assertIn("Not connected", str(app.screen.query_one("#test-result").render()))
+
+    async def test_raw_modes_have_no_test_panel(self) -> None:
+        app = ModbusUtilityApp(self.paths)
+        async with app.run_test(size=(130, 45)) as pilot:
+            await pilot.press("5")
+            await pilot.pause()
+            self.assertFalse(app.screen.query("#test-row"))
+
+    async def test_profiles_save_load_delete(self) -> None:
+        from modbus_utility.ui.connection_profiles import ConnectionProfilesScreen
+        from modbus_utility.ui.widgets import ConfirmScreen
+
+        app = ModbusUtilityApp(self.paths)
+        async with app.run_test(size=(130, 45)) as pilot:
+            await self._open_tcp_page(pilot, app, 1502)
+            await pilot.press("ctrl+p")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, ConnectionProfilesScreen)
+            app.screen.query_one("#save-name", Input).value = "Bench gateway"
+            await pilot.click("#save")
+            await pilot.pause()
+            self.assertTrue((self.paths.connections_dir / "bench_gateway.json").exists())
+            await pilot.press("escape")
+            await pilot.pause()
+            # change the form, then load the profile back
+            app.screen.query_one("#port", Input).value = "9999"
+            await pilot.press("ctrl+s", "ctrl+p")
+            await pilot.pause()
+            await pilot.click("#load")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, ConfigurationScreen)
+            self.assertEqual(app.screen.query_one("#port", Input).value, "1502")
+            # delete with confirmation
+            await pilot.press("ctrl+p")
+            await pilot.pause()
+            await pilot.press("delete")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, ConfirmScreen)
+            await pilot.press("y")
+            await pilot.pause()
+            self.assertFalse((self.paths.connections_dir / "bench_gateway.json").exists())
+
+    async def test_lost_connection_is_shown(self) -> None:
+        import asyncio as aio
+
+        async def handle(reader, writer):
+            await aio.sleep(0.3)
+            writer.close()
+
+        server = await aio.start_server(handle, "127.0.0.1", 0)
+        async with server:
+            app = ModbusUtilityApp(self.paths)
+            async with app.run_test(size=(130, 45)) as pilot:
+                await pilot.press("5")
+                await pilot.pause()
+                app.screen.query_one("#host", Input).value = "127.0.0.1"
+                app.screen.query_one("#port", Input).value = str(server.sockets[0].getsockname()[1])
+                await pilot.press("f8")
+                await self._wait(pilot, lambda: app.connection.state.value == "lost", tries=60)
+                self.assertEqual(app.connection.state.value, "lost")
+                await pilot.pause(0.3)
+                from modbus_utility.ui.widgets import ConnectionStatus
+
+                self.assertIn("LOST", str(app.screen.query_one(ConnectionStatus).render()))
 
 
 if __name__ == "__main__":

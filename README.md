@@ -5,10 +5,10 @@ scan Modbus RTU/TCP devices, change Unit (slave) IDs, and monitor raw RS485 /
 RS232 / TCP traffic. Runs entirely in a terminal - Windows, Linux, Raspberry Pi
 OS and headless/SSH sessions. No GUI, browser or web server required.
 
-> **Status: Stage 1 (application foundation).** Setup manager, launchers,
-> main menu, navigation and connection configuration pages are implemented.
-> Connecting, scanning, ID change, device profiles and the raw terminal come in
-> later stages (see [Roadmap](#roadmap)).
+> **Status: Stage 2 (connection management).** Setup manager, launchers, TUI,
+> serial/TCP connections for all five modes, Modbus test reads, traffic monitor
+> and connection profiles are implemented. Scanning, ID change, device profiles
+> and the raw terminal come in later stages (see [Roadmap](#roadmap)).
 
 ## Quick start
 
@@ -55,6 +55,10 @@ Details: [docs/INSTALLATION.md](docs/INSTALLATION.md).
 | F1 | Help |
 | F2 | Connection configuration |
 | F5 | Refresh / re-detect serial ports |
+| F8 | Connect (configuration page) |
+| F10 | Disconnect |
+| Ctrl+T | Modbus test read (Modbus configuration page) |
+| Ctrl+P | Connection profiles |
 | Ctrl+S | Save configuration |
 | Esc | Back |
 | Q / Ctrl+Q | Quit |
@@ -93,7 +97,7 @@ on Linux), so updating the program never overwrites them.
 ## Roadmap
 
 1. **Foundation** - setup manager, launchers, TUI, navigation, configuration pages ✅
-2. Connection management - serial/TCP connect, disconnect, connection profiles
+2. **Connection management** - serial/TCP connect, disconnect, connection profiles ✅
 3. Modbus scanner - RTU/TCP Unit ID scanning with progress and results
 4. Unit ID manager - vendor-specific ID change procedures, passwords, verification
 5. Device profiles & HEX command builder - TXT import/export, templates, CRC
@@ -105,6 +109,7 @@ on Linux), so updating the program never overwrites them.
 - [Installation](docs/INSTALLATION.md)
 - [Dependency management](docs/DEPENDENCY_MANAGEMENT.md)
 - [Architecture](docs/ARCHITECTURE.md)
+- [Communication protocols](docs/COMMUNICATION_PROTOCOLS.md)
 - [User guide](docs/USER_GUIDE.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Changelog](CHANGELOG.md)

@@ -138,7 +138,7 @@ def default_settings_for(mode: CommunicationMode) -> ConnectionSettings:
     return TcpSettings(port=mode.info.default_tcp_port)
 
 
-def _from_dict(mode: CommunicationMode, data: Any, warnings: list[str]) -> ConnectionSettings:
+def settings_from_dict(mode: CommunicationMode, data: Any, warnings: list[str]) -> ConnectionSettings:
     """Build mode settings from a dict, keeping defaults for bad/missing fields."""
     context = f"modes.{mode.key}"
     obj = default_settings_for(mode)
@@ -207,7 +207,7 @@ class AppSettings:
                 except KeyError:
                     warnings.append(f"unknown mode {key!r} ignored")
                     continue
-                settings.modes[key] = _from_dict(mode, value, warnings)
+                settings.modes[key] = settings_from_dict(mode, value, warnings)
         return settings, warnings
 
 

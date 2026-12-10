@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import deque
 import logging
 import logging.handlers
 from datetime import datetime
@@ -13,11 +14,14 @@ from textual.binding import Binding
 
 from .. import APP_NAME, __version__
 from ..config.paths import DataPaths
-from ..config.settings import AppSettings, ConnectionSettings, SettingsStore
+from ..config.connection_profiles import ConnectionProfileStore
+from ..config.settings import ConnectionSettings, SettingsStore
+from ..core.connection_manager import ConnectionManager, ConnectionState, StateChange
 from ..core.modes import CommunicationMode
+from ..core.transport import LinkError, TrafficRecord
 from .configuration import ConfigurationScreen
 from .main_menu import MainMenuScreen
-from .widgets import Event, EventLog, HelpScreen, PlannedFeatureScreen
+from .widgets import ConnectionStatus, Event, EventLog, HelpScreen, PlannedFeatureScreen, TrafficMonitor
 
 log = logging.getLogger("modbus_utility")
 
@@ -58,7 +62,7 @@ class ModbusUtilityApp(App[int]):
         Binding("f3", "planned('scan', 'Modbus Device Scanner')", "Scan"),
         Binding("f4", "planned('raw', 'Raw Communication')", "Raw"),
         Binding("f5", "refresh", "Refresh"),
-        Binding("f6", "planned('profiles', 'Device Profiles')", "Profiles"),
+        Binding("f6", "planned('profiles', 'Device Profiles')", "Devices"),
         Binding("f7", "planned('builder', 'HEX Command Builder')", "Builder"),
         Binding("f10", "disconnect", "Disconnect"),
         Binding("q", "quit", "Quit"),
@@ -75,10 +79,16 @@ class ModbusUtilityApp(App[int]):
             CommunicationMode.from_key(self.settings.last_mode) if self.settings.last_mode else None
         )
         self.events: list[Event] = []
-        self.connected = False  # connection handling arrives in Stage 2
+        self.connection = ConnectionManager()
+        self.connection.add_state_listener(self._on_connection_state)
+        self.connection.add_traffic_listener(self._on_traffic)
+        self.profiles = ConnectionProfileStore(self.data_paths.connections_dir)
+        self.traffic: deque[TrafficRecord] = deque(maxlen=2000)
+        self._pending_traffic: list[TrafficRecord] = []
 
     # ------------------------------------------------------------------ lifecycle
     def on_mount(self) -> None:
+        self.set_interval(0.15, self._flush_traffic)
         self.push_screen(MainMenuScreen())
         log.info("%s %s started; data dir %s", APP_NAME, __version__, self.data_paths.root)
         self.log_event(f"{APP_NAME} v{__version__} ready. Data folder: {self.data_paths.root}", "ok")
@@ -96,6 +106,73 @@ class ModbusUtilityApp(App[int]):
         for screen in self.screen_stack:
             for widget in screen.query(EventLog):
                 widget.sync()
+
+    # ------------------------------------------------------------------ connection
+    @property
+    def connected(self) -> bool:
+        return self.connection.connected
+
+    def _on_connection_state(self, change: StateChange) -> None:
+        level = {"connected": "ok", "lost": "error"}.get(change.state.value, "info")
+        if change.state.value in ("connected", "lost", "disconnected"):
+            self.log_event(f"Connection {change.state.value}: {change.message}", level)
+        if change.state is ConnectionState.LOST:
+            self.notify(f"Connection lost: {change.message}", severity="error", timeout=8)
+        self.refresh_status()
+
+    def _on_traffic(self, record: TrafficRecord) -> None:
+        self.traffic.append(record)
+        self._pending_traffic.append(record)
+
+    def _flush_traffic(self) -> None:
+        """Batch traffic records into the monitors (keeps the UI fluid at high data rates)."""
+        if not self._pending_traffic:
+            if self.connection.connected:
+                self.refresh_status()
+            return
+        pending, self._pending_traffic = self._pending_traffic[-500:], []
+        for screen in self.screen_stack:
+            for monitor in screen.query(TrafficMonitor):
+                for record in pending:
+                    monitor.add_record(record)
+        self.refresh_status()
+
+    def refresh_status(self) -> None:
+        cm = self.connection
+        if cm.mode is not None and cm.state is not ConnectionState.DISCONNECTED:
+            title = cm.mode.title
+            detail = cm.describe() if cm.link else cm.last_error
+        else:
+            mode = self.active_mode
+            title = mode.title if mode else None
+            detail = None
+            if mode and mode.key in self.settings.modes:
+                detail = self.settings.modes[mode.key].summary()
+            if cm.last_error and cm.state is ConnectionState.DISCONNECTED and cm.mode is not None:
+                detail = f"{detail or ''}  last error: {cm.last_error}".strip()
+        for screen in self.screen_stack:
+            for widget in screen.query(ConnectionStatus):
+                widget.show(cm.state.value, title, detail)
+
+    async def connect_mode(self, mode: CommunicationMode, settings: ConnectionSettings) -> bool:
+        """Connect with the given settings, disconnecting a previous connection first."""
+        cm = self.connection
+        if cm.busy:
+            self.notify("Please wait - a connection operation is in progress.", severity="warning")
+            return False
+        if cm.connected or cm.state is ConnectionState.LOST:
+            await cm.disconnect(f"switching to {mode.title}")
+        self.active_mode = mode
+        try:
+            notes = await cm.connect(mode, settings)
+        except LinkError as exc:
+            self.log_event(f"{mode.title}: connect failed - {exc}", "error")
+            self.notify(str(exc), title="Connect failed", severity="error", timeout=8)
+            return False
+        for note in notes:
+            self.log_event(f"{mode.title}: {note}")
+        self.notify(f"Connected: {settings.summary()}", severity="information")
+        return True
 
     def save_mode_settings(self, mode: CommunicationMode, settings: ConnectionSettings) -> None:
         self.settings.modes[mode.key] = settings
@@ -145,11 +222,17 @@ class ModbusUtilityApp(App[int]):
             self.log_event("View refreshed")
 
     def action_disconnect(self) -> None:
-        if not self.connected:
-            self.notify("Not connected.", severity="information")
-            self.log_event("Disconnect requested - no active connection")
+        self.run_worker(self._disconnect(), group="connection", exclusive=False)
 
-    def action_quit(self) -> None:  # type: ignore[override]
+    async def _disconnect(self) -> None:
+        if not await self.connection.disconnect():
+            self.notify("Not connected.", severity="information")
+            return
+        self.notify("Disconnected.")
+
+    async def action_quit(self) -> None:  # type: ignore[override]
+        if self.connection.link is not None:
+            await self.connection.disconnect("application exit")
         log.info("%s exiting", APP_NAME)
         self.exit(0)
 
