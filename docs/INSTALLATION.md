@@ -13,8 +13,8 @@
 ## Python requirement
 
 * **Minimum:** Python 3.11
-* **Tested:** 3.11, 3.12, 3.13
-* **Newer (3.14+):** allowed, shown as a warning ("untested")
+* **Tested:** 3.11, 3.12, 3.13, 3.14
+* **Newer (3.15+):** allowed, shown as a warning ("untested")
 
 `main.py` refuses to run on Python < 3.11 and prints OS-specific install
 instructions.

@@ -12,7 +12,7 @@
 | `Setup is required but no terminal is attached` | Running from a script/service: add `--yes`. |
 | `Virtual environment: broken` | Python was upgraded/removed after `.venv` was created: `./run.sh --repair` |
 | `Locked packages: ... installed X, locked Y` | Someone upgraded a package in `.venv`. Start normally and accept Automatic setup. |
-| `Python 3.x is newer than the tested range` | Works in most cases; if anything fails, install a tested version (3.11-3.13). |
+| `Python 3.x is newer than the tested range` | Works in most cases; if anything fails, install a tested version (3.11-3.14). |
 
 ## Serial ports
 

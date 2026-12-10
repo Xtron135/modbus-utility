@@ -27,7 +27,7 @@ Dependency changes MUST be recorded in the "Dependencies" section of each releas
   USER_GUIDE, TROUBLESHOOTING.
 
 ### Dependencies
-Initial lock (Python 3.11 - 3.13 tested). All packages are pure-Python wheels.
+Initial lock (Python 3.11, 3.12, 3.13, 3.14 tested). All packages are pure-Python wheels.
 
 | Package | Version | Why this version |
 |---|---|---|

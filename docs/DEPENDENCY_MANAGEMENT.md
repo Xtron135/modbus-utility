@@ -25,7 +25,7 @@ Rules:
 ## Python version policy
 
 Minimum 3.11 (`MIN_PYTHON` in `modbus_utility/setup/platform_detector.py`).
-Tested set: `TESTED_PYTHON` in the same file - currently 3.11, 3.12, 3.13.
+Tested set: `TESTED_PYTHON` in the same file - currently 3.11, 3.12, 3.13, 3.14.
 Add a version there only after running the full test suite on it.
 
 ## When to update
@@ -55,7 +55,7 @@ or an OS/Python compatibility problem. Routine "bump to latest" is not a reason.
    each platform.
 5. Rebuild and test on every tested Python:
    ```sh
-   for v in 3.11 3.12 3.13; do
+   for v in 3.11 3.12 3.13 3.14; do
      rm -rf .venv && MODBUS_UTILITY_PYTHON=python$v ./run.sh --yes --no-launch &&
      .venv/bin/python -m unittest discover -s tests -t . || break
    done

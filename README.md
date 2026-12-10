@@ -12,7 +12,7 @@ OS and headless/SSH sessions. No GUI, browser or web server required.
 
 ## Quick start
 
-Requirements: **Python 3.11 or newer** (3.11, 3.12, 3.13 tested). Nothing else
+Requirements: **Python 3.11 or newer** (3.11 - 3.14 tested). Nothing else
 needs to be installed by hand - the launcher creates a private `.venv` and
 installs the exact locked dependency versions after asking you.
 

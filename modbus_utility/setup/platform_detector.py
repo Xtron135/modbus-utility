@@ -11,7 +11,7 @@ from pathlib import Path
 #: Minimum Python version the application runs on.
 MIN_PYTHON: tuple[int, int] = (3, 11)
 #: Python minor versions the locked dependency set has been tested on.
-TESTED_PYTHON: tuple[tuple[int, int], ...] = ((3, 11), (3, 12), (3, 13))
+TESTED_PYTHON: tuple[tuple[int, int], ...] = ((3, 11), (3, 12), (3, 13), (3, 14))
 
 
 @dataclass(frozen=True)
