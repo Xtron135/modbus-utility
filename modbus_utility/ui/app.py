@@ -64,8 +64,8 @@ class ModbusUtilityApp(App[int]):
         Binding("f3", "scan", "Scan"),
         Binding("f4", "planned('raw', 'Raw Communication')", "Raw"),
         Binding("f5", "refresh", "Refresh"),
-        Binding("f6", "planned('profiles', 'Device Profiles')", "Devices"),
-        Binding("f7", "planned('builder', 'HEX Command Builder')", "Builder"),
+        Binding("f6", "profiles", "Profiles"),
+        Binding("f7", "builder", "Builder"),
         Binding("f9", "unit_id", "Change ID"),
         Binding("f10", "disconnect", "Disconnect"),
         Binding("q", "quit", "Quit"),
@@ -246,6 +246,22 @@ class ModbusUtilityApp(App[int]):
             return
         self._leave_to_menu_level()
         self.push_screen(UnitIdScreen(unit))
+
+    def action_profiles(self) -> None:
+        from .profile_manager import ProfileManagerScreen
+
+        if isinstance(self.screen, ProfileManagerScreen):
+            return
+        self._leave_to_menu_level()
+        self.push_screen(ProfileManagerScreen())
+
+    def action_builder(self) -> None:
+        from .command_builder import HexBuilderScreen
+
+        if isinstance(self.screen, HexBuilderScreen):
+            return
+        self._leave_to_menu_level()
+        self.push_screen(HexBuilderScreen())
 
     def action_planned(self, feature: str, title: str) -> None:
         if isinstance(self.screen, PlannedFeatureScreen):

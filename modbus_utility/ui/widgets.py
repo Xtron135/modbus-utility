@@ -158,8 +158,8 @@ HELP_TEXT = """\
 | **F3** | Modbus device scanner |
 | **F4** | Raw communication *(Stage 6)* |
 | **F5** | Refresh (re-detect serial ports) |
-| **F6** | Device profiles *(Stage 5)* |
-| **F7** | HEX command builder *(Stage 5)* |
+| **F6** | Device profile library (Ctrl+N new, Ctrl+E edit, Ctrl+D duplicate, Del delete, Ctrl+O import, Ctrl+W export) |
+| **F7** | HEX command builder (Ctrl+B build, Ctrl+R send) |
 | **F8** | Connect (on a configuration page) |
 | **F9** | Unit ID manager (change a device's Modbus Unit ID) |
 | **F10** | Disconnect |
@@ -191,6 +191,15 @@ ID. Success is only reported after that verification. **Ctrl+F** verifies
 again (e.g. after a power cycle). From the scanner, **Ctrl+U** opens this page
 for the highlighted Unit ID. There is no standard Modbus ID-change command:
 the registers/packets always come from the profile and the device manual.
+
+## Device profiles (F6) and HEX builder (F7)
+A profile holds one device family's ID-change procedure: password settings,
+command steps, checksum and verification. Profiles are JSON text files
+(`.txt`) in your data folder (`DeviceProfile/`); shipped examples are
+read-only - duplicate one to adapt it. Export leaves stored passwords out
+unless you tick the box. The HEX builder turns a template such as
+`[CURRENT_ID] 41 [PASSWORD] [NEW_ID] [CRC16]` into bytes, shows each field,
+and can send it over the current connection after confirmation.
 
 ## Connecting
 Open a mode's configuration page, check the settings and press **F8**. The
@@ -225,10 +234,6 @@ class HelpScreen(ModalScreen[None]):
 PLANNED_FEATURES: dict[str, tuple[int, str]] = {
     "raw": (6, "Raw RS485 / RS232 / TCP terminal: HEX, ASCII, UTF-8 and decimal TX, "
                "decoded RX (INT/UINT/FLOAT, byte & word order), timestamps, counters."),
-    "profiles": (5, "Device command profile library: create, edit, duplicate, delete, "
-                    "import/export human-readable .txt profiles with validation."),
-    "builder": (5, "HEX command builder: templates with placeholders, password insertion, "
-                   "CRC16/checksums, multi-step sequences and packet preview."),
 }
 
 

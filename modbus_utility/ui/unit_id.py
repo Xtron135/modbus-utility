@@ -56,9 +56,10 @@ class UnitIdScreen(Screen[None]):
         Binding("ctrl+f", "verify", "Verify", priority=True),
     ]
 
-    def __init__(self, unit: int | None = None) -> None:
+    def __init__(self, unit: int | None = None, profile_name: str | None = None) -> None:
         super().__init__()
         self.initial_unit = unit
+        self.profile_name = profile_name
         self.entries: list[ProfileEntry] = []
         self.executor: IdChangeExecutor | None = None
         self.last_plan: IdChangePlan | None = None
@@ -103,7 +104,7 @@ class UnitIdScreen(Screen[None]):
         self.sub_title = "Unit ID manager"
         self.query_one("#uid-preview-box").border_title = "Command preview"
         self.query_one("#uid-log", RichLog).border_title = "Result"
-        self.reload_profiles()
+        self.reload_profiles(self.profile_name)
         self._fill_devices()
         if self.initial_unit is not None:
             self.query_one("#current_id", Input).value = str(self.initial_unit)

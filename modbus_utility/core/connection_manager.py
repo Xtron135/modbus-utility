@@ -66,6 +66,7 @@ class ConnectionManager:
         self.settings: ConnectionSettings | None = None
         self.link: Link | None = None
         self.modbus: ModbusClient | None = None
+        self._packet_client: ModbusClient | None = None
         self.last_error = ""
         self._state_listeners: list[StateListener] = []
         self._traffic_listeners: list[TrafficListener] = []
@@ -95,6 +96,24 @@ class ConnectionManager:
     @property
     def busy(self) -> bool:
         return self.state in (ConnectionState.CONNECTING, ConnectionState.DISCONNECTING)
+
+    def packet_client(self) -> ModbusClient | None:
+        """Client for sending complete packets on ANY open link (HEX builder, raw sends).
+
+        Modbus modes reuse the Modbus client (shared lock); raw modes get a client
+        whose replies end at an inter-byte gap (serial) or a gap/MBAP length (TCP).
+        """
+        if self.link is None or not self.connected or self.mode is None or self.settings is None:
+            return None
+        if self.modbus is not None:
+            return self.modbus
+        if self._packet_client is None or self._packet_client.link is not self.link:
+            if isinstance(self.settings, SerialSettings):
+                self._packet_client = ModbusClient(self.link, "rtu", self.settings.read_timeout,
+                                                   self.settings.baudrate)
+            else:
+                self._packet_client = ModbusClient(self.link, "tcp", self.settings.receive_timeout)
+        return self._packet_client
 
     def describe(self) -> str:
         if self.link is None or self.mode is None:

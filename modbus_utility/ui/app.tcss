@@ -76,3 +76,31 @@ ScannerScreen.narrow #scan-form { width: 1fr; height: 22; border-right: none; }
 UnitIdScreen #traffic { height: 7; }
 UnitIdScreen.narrow #uid-body { layout: vertical; }
 UnitIdScreen.narrow #uid-form { width: 1fr; height: 20; border-right: none; }
+
+/* ---------- stage 5: profiles + builder ---------- */
+#pm-top { height: auto; padding: 0 1; }
+#pm-top Label { padding: 1 1 0 0; }
+#pm-top Input { width: 1fr; }
+#pm-body { height: 1fr; }
+#pm-left { width: 1fr; padding: 0 1; }
+#pm-table { height: 1fr; }
+#pm-message { height: auto; max-height: 10; }
+#pm-details-box { width: 60; border: round $secondary; padding: 0 1; }
+ProfileManagerScreen.narrow #pm-body { layout: vertical; }
+ProfileManagerScreen.narrow #pm-details-box { width: 1fr; height: 14; }
+#pe-form { padding: 0 2; }
+.pe-row { height: auto; }
+.pe-row > Label { width: 20; padding: 1 1 0 0; text-align: right; }
+.pe-row > Input, .pe-row > Select { width: 1fr; max-width: 60; }
+#procedure { height: 18; }
+#notes { height: 6; }
+#pe-message { height: auto; margin: 1 0; }
+#hb-body { height: 1fr; }
+#hb-form { width: 64; padding: 0 1; border-right: vkey $primary-darken-2; }
+#hb-right { width: 1fr; padding: 0 1; }
+#hb-packet { height: auto; min-height: 3; border: round $accent; padding: 0 1; }
+#hb-segments { height: 1fr; }
+#hb-log { height: 10; border: round $primary-darken-2; }
+HexBuilderScreen #traffic { height: 6; }
+HexBuilderScreen.narrow #hb-body { layout: vertical; }
+HexBuilderScreen.narrow #hb-form { width: 1fr; height: 22; border-right: none; }

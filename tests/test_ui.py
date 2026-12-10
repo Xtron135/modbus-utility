@@ -140,10 +140,12 @@ class TuiTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsInstance(app.screen, ScannerScreen)
             await pilot.press("escape")
             await pilot.pause()
-            for key in ("f4", "f6", "f7"):
+            pages = {"f4": "PlannedFeatureScreen", "f6": "ProfileManagerScreen", "f7": "HexBuilderScreen",
+                     "f9": "UnitIdScreen"}
+            for key, page in pages.items():
                 await pilot.press(key)
                 await pilot.pause()
-                self.assertIsInstance(app.screen, PlannedFeatureScreen, key)
+                self.assertEqual(type(app.screen).__name__, page, key)
                 await pilot.press("escape")
                 await pilot.pause()
                 self.assertIsInstance(app.screen, MainMenuScreen)
@@ -502,6 +504,158 @@ class SimulationUiTests(unittest.IsolatedAsyncioTestCase):
             await pilot.press("ctrl+b")
             await pilot.pause()
             self.assertIn("not connected", str(app.screen.query_one("#uid-preview").render()))
+
+    async def test_profile_library_crud_import_export(self) -> None:
+        from textual.widgets import DataTable, TextArea
+
+        from modbus_utility.ui.profile_manager import (
+            NamePromptScreen,
+            PathPromptScreen,
+            ProfileEditorScreen,
+            ProfileManagerScreen,
+        )
+        from modbus_utility.ui.widgets import ConfirmScreen
+
+        export_dir = Path(self.tmp.name) / "share"
+        export_dir.mkdir()
+        app = ModbusUtilityApp(self.paths, simulate=True)
+        async with app.run_test(size=(150, 50)) as pilot:
+            await pilot.press("f6")
+            await pilot.pause()
+            lib = app.screen
+            self.assertIsInstance(lib, ProfileManagerScreen)
+            table = lib.query_one("#pm-table", DataTable)
+            self.assertEqual(table.row_count, 3)  # shipped examples
+            # search
+            lib.query_one("#search", Input).value = "vendor"
+            await pilot.pause()
+            self.assertEqual(table.row_count, 1)
+            lib.query_one("#search", Input).value = ""
+            await pilot.pause()
+            # new profile with a password, via the editor
+            await pilot.press("ctrl+n")
+            await pilot.pause()
+            ed = app.screen
+            self.assertIsInstance(ed, ProfileEditorScreen)
+            ed.query_one("#name", Input).value = "Plant meter"
+            ed.query_one("#manufacturer", Input).value = "ACME"
+            ed.query_one("#auth", Select).value = "register_sequence"
+            ed.query_one("#pw_encoding", Select).value = "hex"
+            ed.query_one("#pw_length", Input).value = "2"
+            ed.query_one("#pw_value", Input).value = "BEEF"
+            ed.query_one("#procedure", TextArea).text = "[{]"
+            await pilot.press("ctrl+s")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, ProfileEditorScreen)  # invalid JSON -> not saved
+            self.assertIn("invalid JSON", str(ed.query_one("#pe-message").render()))
+            ed.query_one("#procedure", TextArea).text = (
+                '[{"type": "modbus_write", "register": 10, "values": "[PASSWORD]"},'
+                ' {"type": "modbus_write", "register": 11, "values": "[NEW_ID:u16]"}]')
+            await pilot.press("ctrl+b")
+            await pilot.pause()
+            message = str(ed.query_one("#pe-message").render())
+            self.assertIn("valid", message)
+            self.assertNotIn("BE EF", message)
+            await pilot.press("ctrl+s")
+            await pilot.pause()
+            self.assertIs(app.screen, lib)
+            self.assertEqual(table.row_count, 4)
+            saved = self.paths.profiles_dir / "Plant_meter.txt"
+            self.assertIn("BEEF", saved.read_text())
+            # export without password (default), then with
+            lib.query_one("#search", Input).value = "plant"
+            await pilot.pause()
+            await pilot.press("ctrl+w")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, PathPromptScreen)
+            app.screen.query_one("#path", Input).value = str(export_dir)
+            await pilot.press("enter")
+            await pilot.pause()
+            exported = export_dir / "Plant_meter.txt"
+            self.assertTrue(exported.exists())
+            self.assertNotIn("BEEF", exported.read_text())
+            # duplicate
+            await pilot.press("ctrl+d")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, NamePromptScreen)
+            app.screen.query_one("#name", Input).value = "Plant meter 2"
+            await pilot.press("enter")
+            await pilot.pause()
+            self.assertTrue((self.paths.profiles_dir / "Plant_meter_2.txt").exists())
+            # delete the original (confirm), then import the exported copy back
+            lib.query_one("#search", Input).value = "plant meter"
+            await pilot.pause()
+            table.move_cursor(row=0)
+            table.focus()
+            await pilot.press("delete")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, ConfirmScreen)
+            await pilot.press("y")
+            await pilot.pause()
+            self.assertFalse(saved.exists())
+            await pilot.press("ctrl+o")
+            await pilot.pause()
+            app.screen.query_one("#path", Input).value = str(exported)
+            await pilot.press("enter")
+            await pilot.pause()
+            self.assertTrue(saved.exists())
+            self.assertIn("Imported", str(lib.query_one("#pm-message").render()))
+            # an invalid file is rejected with reasons
+            bad = export_dir / "bad.txt"
+            bad.write_text('{"format": "modbus-utility/device-profile", "version": 1, "name": "x", "procedure": 5}')
+            await pilot.press("ctrl+o")
+            await pilot.pause()
+            app.screen.query_one("#path", Input).value = str(bad)
+            await pilot.press("enter")
+            await pilot.pause()
+            self.assertIn("rejected", str(lib.query_one("#pm-message").render()))
+            # examples cannot be deleted
+            lib.query_one("#search", Input).value = "example"
+            await pilot.pause()
+            table.focus()
+            await pilot.press("delete")
+            await pilot.pause()
+            self.assertIs(app.screen, lib)
+
+    async def test_hex_builder_build_and_send(self) -> None:
+        from textual.widgets import RichLog
+
+        from modbus_utility.ui.command_builder import HexBuilderScreen
+        from modbus_utility.ui.widgets import ConfirmScreen
+
+        app = ModbusUtilityApp(self.paths, simulate=True)
+        async with app.run_test(size=(150, 50)) as pilot:
+            await pilot.press("f7")
+            await pilot.pause()
+            hb = app.screen
+            self.assertIsInstance(hb, HexBuilderScreen)
+            self.assertIn("01 06 00 00 00 02 08 0B", str(hb.query_one("#hb-packet").render()))
+            hb.query_one("#template", Input).value = "[CURRENT_ID] 41 [PASSWORD] [NEW_ID] [CRC16]"
+            hb.query_one("#password", Input).value = "1234"
+            hb.query_one("#current_id", Input).value = "17"
+            hb.query_one("#new_id", Input).value = "30"
+            await pilot.pause()
+            packet = str(hb.query_one("#hb-packet").render())
+            self.assertIn("11 41 ** ** ** ** 1E", packet)
+            hb.query_one("#template", Input).value = "[bad"
+            await pilot.pause()
+            self.assertIn("✖", str(hb.query_one("#hb-packet").render()))
+            await pilot.press("ctrl+r")  # not built, not connected: nothing happens
+            await pilot.pause()
+            self.assertIs(app.screen, hb)
+            await self._connect(app, CommunicationMode.MODBUS_RTU)
+            hb.query_one("#template", Input).value = "[CURRENT_ID] 41 [PASSWORD] [NEW_ID] [CRC16]"
+            hb.query_one("#expect", Select).value = "pattern"
+            hb.query_one("#pattern", Input).value = "11 41 00 1E ..."
+            await pilot.pause()
+            await pilot.press("ctrl+r")
+            await self._wait(pilot, lambda: isinstance(app.screen, ConfirmScreen))
+            await pilot.press("y")
+            await self._wait(pilot, lambda: not hb.sending)
+            log = "\n".join(str(line.text) for line in hb.query_one("#hb-log", RichLog).lines)
+            self.assertIn("TX 11 41 ** ** ** **", log)
+            self.assertIn("✔ matches", log)
+            self.assertNotIn("31 32 33 34", log)
 
 
 if __name__ == "__main__":

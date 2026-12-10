@@ -4,6 +4,32 @@ All notable changes to Modbus Utility are documented here.
 Dependency changes MUST be recorded in the "Dependencies" section of each release
 (see docs/DEPENDENCY_MANAGEMENT.md).
 
+## [0.5.0] - 2026-12-10 - Stage 5: Device profiles and HEX command builder
+
+### Added
+- Device profile library (F6):
+  - Browse the user's profiles plus the shipped examples, with search by name, manufacturer or model.
+  - Details panel shows the profile but never the password value.
+  - New (Ctrl+N), edit (Ctrl+E/Enter), duplicate (Ctrl+D), delete with confirmation (Del).
+  - Import a `.txt` file (Ctrl+O): validated first, invalid files rejected with the reasons.
+  - Export (Ctrl+W): stored passwords are left out unless "include password" is ticked, with a warning.
+  - "Use for ID change" (Ctrl+U) opens the Unit ID manager with the profile selected.
+  - Shipped examples are read-only; editing one saves a copy to the user's folder.
+- Profile editor:
+  - Device info, protocol, default serial settings, default Unit ID, allowed new-ID range.
+  - Authentication method and full password encoding settings, with an optional stored password.
+  - Default checksum, timeout/retries, named parameters, and the command steps (JSON, with "add step" templates).
+  - Verification settings, power-cycle flag and notes.
+  - Test build (Ctrl+B) shows the exact packets without sending anything.
+- HEX command builder (F7):
+  - Live build of any template with a per-field breakdown, a CRC check hint, and password masking (reveal optional).
+  - Send over the current connection in any mode, after confirmation (Ctrl+R).
+  - Reply checks: any reply / none / HEX pattern, plus an optional CRC check.
+- `ConnectionManager.packet_client()`: send complete packets on raw links too.
+
+### Dependencies
+- No changes.
+
 ## [0.4.0] - 2026-12-10 - Stage 4: Unit ID manager
 
 ### Added
