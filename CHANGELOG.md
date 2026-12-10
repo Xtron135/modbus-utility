@@ -33,11 +33,13 @@ Dependency changes MUST be recorded in the "Dependencies" section of each releas
   - CSV export (Ctrl+E) to the user-data `scans/` folder.
   - Traffic monitor. Scan settings are remembered.
 - Tests for the scanner engine, strategies, multi-host, gateway, stop, link loss
-  during a scan, device identification, CSV and the scanner UI (126 tests).
+  during a scan, device identification, CSV and the scanner UI (126 tests in total).
 
 ### Fixed
 - A serial port whose link was lost (USB unplugged) is released immediately, so it
   can be reopened straight away. Before, release waited for a background task.
+- The active connection is now closed however the application ends (also Ctrl+C or
+  an error), not only through Q / Ctrl+Q.
 
 ### Dependencies
 - No changes.
