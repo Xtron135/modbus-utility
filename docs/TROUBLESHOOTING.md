@@ -46,6 +46,17 @@
 | EXCEPTION 02 | Device is there; the register address does not exist (addresses are 0-based on the wire: "40001" = holding register 0) |
 | EXCEPTION 0B | Gateway reached, but the serial device behind it did not answer |
 
+## Scanner
+
+| Observation | Likely cause |
+|---|---|
+| Every ID responds (TCP) | Device or gateway ignores the Unit ID. Use the one ID the manual specifies (often 1 or 255). |
+| Nothing responds (RTU) | Wrong baud/parity, A/B swapped, wrong function/register (try FC03 address 0, or FC04), or the timeout is too short. Try a single ID with Ctrl+T first. |
+| UNVERIFIED at one ID | Two devices share that ID (both answer → CRC error), or noise. |
+| UNVERIFIED at many IDs | Wrong serial settings, missing termination/bias, or the RS485 direction setting. |
+| Gateway: everything NO-RESPONSE with exception 0B | The gateway is fine. The serial side behind it is wrong (settings, wiring) or the devices are off. |
+| Scan is slow | Lower the timeout, use *quick*, narrow the ID range, set the delay to 0. |
+
 ## Terminal display
 
 * Use a terminal with at least 80×24 characters; below 90 columns the menu stacks vertically.

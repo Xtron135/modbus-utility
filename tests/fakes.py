@@ -164,3 +164,74 @@ class ScriptedSerialDevice:
         self._stop.set()
         self._thread.join(1)
         self.ser.close()
+
+
+# --------------------------------------------------------------------------- simple fake devices
+def fake_pdu_reply(pdu: bytes, registers: int = 0x1234, device_id: dict[int, bytes] | None = None) -> bytes:
+    """Answer a request PDU like a tiny Modbus device (all registers = ``registers``)."""
+    import struct
+
+    fc = pdu[0]
+    if fc in (3, 4):
+        _, _, count = struct.unpack(">BHH", pdu[:5])
+        return bytes([fc, 2 * count]) + struct.pack(f">{count}H", *([registers] * count))
+    if fc in (1, 2):
+        _, _, count = struct.unpack(">BHH", pdu[:5])
+        return bytes([fc, (count + 7) // 8]) + b"\x00" * ((count + 7) // 8)
+    if fc == 0x2B and device_id is not None:
+        body = b"".join(bytes([k, len(v)]) + v for k, v in sorted(device_id.items()))
+        return bytes([0x2B, 0x0E, 0x01, 0x01, 0x00, 0x00, len(device_id)]) + body
+    return bytes([fc | 0x80, 0x01])
+
+
+@asynccontextmanager
+async def fake_tcp_device(units=(1,), mode: str = "listed", device_id: dict[int, bytes] | None = None):
+    """Minimal Modbus TCP server.
+
+    mode "listed": answer only ``units``, stay silent otherwise.
+    mode "all":    answer every Unit ID (typical TCP device ignoring the Unit ID).
+    mode "gateway": answer ``units``, exception 0B for others.
+    """
+    import struct
+
+    async def handle(reader, writer):
+        try:
+            while True:
+                header = await reader.readexactly(7)
+                tid, _proto, length, unit = struct.unpack(">HHHB", header)
+                pdu = await reader.readexactly(length - 1)
+                if mode == "all" or unit in units:
+                    reply = fake_pdu_reply(pdu, device_id=device_id)
+                elif mode == "gateway":
+                    reply = bytes([pdu[0] | 0x80, 0x0B])
+                else:
+                    continue
+                writer.write(struct.pack(">HHHB", tid, 0, len(reply) + 1, unit) + reply)
+                await writer.drain()
+        except (asyncio.IncompleteReadError, ConnectionError):
+            pass
+        finally:
+            writer.close()
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    try:
+        yield server.sockets[0].getsockname()[1]
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
+def rtu_device_handler(units, device_id=None, crc_error_units=()):
+    """Handler for ScriptedSerialDevice: a bus with the given unit IDs."""
+    from modbus_utility.core.checksum import check_crc16_modbus, crc16_modbus_bytes
+
+    def handler(req: bytes):
+        if not check_crc16_modbus(req) or req[0] not in units and req[0] not in crc_error_units:
+            return None
+        body = bytes([req[0]]) + fake_pdu_reply(req[1:-2], device_id=device_id)
+        frame = body + crc16_modbus_bytes(body)
+        if req[0] in crc_error_units:
+            frame = frame[:-1] + bytes([frame[-1] ^ 0xFF])
+        return frame
+
+    return handler

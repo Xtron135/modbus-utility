@@ -5,10 +5,10 @@ scan Modbus RTU/TCP devices, change Unit (slave) IDs, and monitor raw RS485 /
 RS232 / TCP traffic. Runs entirely in a terminal - Windows, Linux, Raspberry Pi
 OS and headless/SSH sessions. No GUI, browser or web server required.
 
-> **Status: Stage 2 (connection management).** Setup manager, launchers, TUI,
-> serial/TCP connections for all five modes, Modbus test reads, traffic monitor
-> and connection profiles are implemented. Scanning, ID change, device profiles
-> and the raw terminal come in later stages (see [Roadmap](#roadmap)).
+> **Status: Stage 3 (Modbus scanner).** Setup manager, launchers, TUI,
+> serial/TCP connections, Modbus test reads, traffic monitor, connection profiles
+> and the RTU/TCP Unit ID scanner (incl. multi-IP) are implemented. ID change,
+> device profiles and the raw terminal come in later stages (see [Roadmap](#roadmap)).
 
 ## Quick start
 
@@ -54,6 +54,7 @@ Details: [docs/INSTALLATION.md](docs/INSTALLATION.md).
 | ↑/↓ + Enter, or 1-5 | Select a communication mode |
 | F1 | Help |
 | F2 | Connection configuration |
+| F3 | Modbus device scanner (Ctrl+R start, Ctrl+X stop, Ctrl+E export CSV) |
 | F5 | Refresh / re-detect serial ports |
 | F8 | Connect (configuration page) |
 | F10 | Disconnect |
@@ -98,7 +99,7 @@ on Linux), so updating the program never overwrites them.
 
 1. **Foundation** - setup manager, launchers, TUI, navigation, configuration pages ✅
 2. **Connection management** - serial/TCP connect, disconnect, connection profiles ✅
-3. Modbus scanner - RTU/TCP Unit ID scanning with progress and results
+3. **Modbus scanner** - RTU/TCP Unit ID scanning with progress and results ✅
 4. Unit ID manager - vendor-specific ID change procedures, passwords, verification
 5. Device profiles & HEX command builder - TXT import/export, templates, CRC
 6. Raw communication - RS485/RS232/TCP terminal with decoding

@@ -154,7 +154,7 @@ HELP_TEXT = """\
 |-----|--------|
 | **F1** | This help |
 | **F2** | Connection configuration for the selected mode |
-| **F3** | Scan devices *(Stage 3)* |
+| **F3** | Modbus device scanner |
 | **F4** | Raw communication *(Stage 6)* |
 | **F5** | Refresh (re-detect serial ports) |
 | **F6** | Device profiles *(Stage 5)* |
@@ -173,6 +173,12 @@ HELP_TEXT = """\
 Pick a communication mode with the arrow keys and press **Enter** (or **F2**)
 to open its configuration page. Settings are saved per mode and restored on
 the next start.
+
+## Scanner (F3)
+Connect in MODBUS RTU or MODBUS TCP first (or enter a TCP host list), set the
+Unit ID range and press **Ctrl+R**. **Ctrl+X** stops, **Ctrl+E** exports CSV.
+CONFIRMED = valid reply or Modbus exception; UNVERIFIED = garbled/CRC/wrong-unit
+reply. A confirmed ID is not proof of a separate physical device.
 
 ## Connecting
 Open a mode's configuration page, check the settings and press **F8**. The
@@ -205,8 +211,6 @@ class HelpScreen(ModalScreen[None]):
 
 
 PLANNED_FEATURES: dict[str, tuple[int, str]] = {
-    "scan": (3, "Modbus device scanner: Unit ID range scan (RTU/TCP), retries, "
-                "progress, stop, and a results table that separates confirmed responses from unverified IDs."),
     "raw": (6, "Raw RS485 / RS232 / TCP terminal: HEX, ASCII, UTF-8 and decimal TX, "
                "decoded RX (INT/UINT/FLOAT, byte & word order), timestamps, counters."),
     "profiles": (5, "Device command profile library: create, edit, duplicate, delete, "

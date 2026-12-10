@@ -51,12 +51,16 @@ class DataPaths:
         return self.root / "connections"
 
     @property
+    def scans_dir(self) -> Path:
+        return self.root / "scans"
+
+    @property
     def logs_dir(self) -> Path:
         return self.root / "logs"
 
     def ensure(self) -> "DataPaths":
         """Create the directories (idempotent)."""
-        for d in (self.root, self.profiles_dir, self.connections_dir, self.logs_dir):
+        for d in (self.root, self.profiles_dir, self.connections_dir, self.scans_dir, self.logs_dir):
             d.mkdir(parents=True, exist_ok=True)
         return self
 

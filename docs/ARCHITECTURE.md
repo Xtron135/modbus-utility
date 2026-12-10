@@ -37,6 +37,7 @@ run.sh / run.bat ─► main.py ─► modbus_utility.setup.bootstrap ──(val
   event log. Adds the `narrow` class below 90 columns (stacked layout).
 * `ConfigurationScreen(mode)` - serial or TCP form, validation, save; serial
   ports are enumerated in a worker thread.
+* `ScannerScreen` - scan settings form, progress, results table, notes, CSV export.
 * `ConnectionProfilesScreen` (modal) - save/load/delete named connection settings.
 * `HelpScreen`, `ConfirmScreen` (modals), `PlannedFeatureScreen` (features of later stages).
 
@@ -56,6 +57,16 @@ UI (ConfigurationScreen) ──► ConnectionManager ──► Link (SerialLink 
   turns an unexpected link death into the `lost` state.
 * All of it runs on Textual's event loop; the UI starts connect/test operations as
   workers so the interface never freezes.
+
+## Scanner (Stage 3)
+
+`DeviceScanner` (core) is UI-free. It takes `ScanSettings` and either a connected
+`ModbusClient` (`scan_client`) or a host list plus `TcpSettings` (`scan_hosts`,
+one `TcpLink` per host). Results and progress are reported through callbacks
+(`on_result`, `on_progress`); `stop()` ends the scan after the request in flight.
+`ScannerScreen` runs it as a Textual worker and fills a `DataTable` live.
+`analyse()` produces the post-scan notes (one device answering every ID,
+collisions, gateway behaviour). `scan_export.export_csv()` writes the results.
 
 ## Persistence
 

@@ -112,6 +112,7 @@ internet check is skipped and pip uses the proxy.
 | macOS | `~/Library/Application Support/ModbusUtility/` |
 
 Contents: `settings.json`, `connections/*.json` (connection profiles),
+`scans/scan-*.csv` (exported scan results),
 `logs/modbus_utility.log` (rotating, 5 × 1 MB), `DeviceProfile/` (used from Stage 5). Override with the environment variable
 `MODBUS_UTILITY_HOME` or `--data-dir PATH` (e.g. portable USB installs).
 

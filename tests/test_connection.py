@@ -161,6 +161,27 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
             holder.close()
             cable.close()
 
+    @unittest.skipUnless(os.name == "posix", "pty")
+    async def test_lost_serial_port_is_released_immediately(self) -> None:
+        """After an unplug (lost link) the port must be reopenable without waiting."""
+        from fakes import VirtualSerialCable
+
+        from modbus_utility.core.raw_serial import SerialLink
+        from modbus_utility.core.transport import PORT_REGISTRY
+
+        cable = VirtualSerialCable()
+        try:
+            await self.cm.connect(M.MODBUS_RTU, SerialSettings(port=cable.port_a))
+            self.cm.link._on_lost("serial port error: unplugged")
+            self.assertEqual(self.cm.state.value, "lost")
+            self.assertFalse(PORT_REGISTRY.in_use(cable.port_a))
+            again = SerialLink(SerialSettings(port=cable.port_a))
+            await asyncio.sleep(0.1)  # background close of the old handle (releases the OS lock)
+            await again.open()
+            await again.close()
+        finally:
+            cable.close()
+
     async def test_missing_serial_port(self) -> None:
         from modbus_utility.core.transport import LinkError
 

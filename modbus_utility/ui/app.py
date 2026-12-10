@@ -16,6 +16,7 @@ from .. import APP_NAME, __version__
 from ..config.paths import DataPaths
 from ..config.connection_profiles import ConnectionProfileStore
 from ..config.settings import ConnectionSettings, SettingsStore
+from ..core.device_scanner import ScanResult, ScanSummary
 from ..core.connection_manager import ConnectionManager, ConnectionState, StateChange
 from ..core.modes import CommunicationMode
 from ..core.transport import LinkError, TrafficRecord
@@ -59,7 +60,7 @@ class ModbusUtilityApp(App[int]):
     BINDINGS = [
         Binding("f1", "help", "Help"),
         Binding("f2", "configure", "Config"),
-        Binding("f3", "planned('scan', 'Modbus Device Scanner')", "Scan"),
+        Binding("f3", "scan", "Scan"),
         Binding("f4", "planned('raw', 'Raw Communication')", "Raw"),
         Binding("f5", "refresh", "Refresh"),
         Binding("f6", "planned('profiles', 'Device Profiles')", "Devices"),
@@ -85,6 +86,8 @@ class ModbusUtilityApp(App[int]):
         self.profiles = ConnectionProfileStore(self.data_paths.connections_dir)
         self.traffic: deque[TrafficRecord] = deque(maxlen=2000)
         self._pending_traffic: list[TrafficRecord] = []
+        self.scan_results: list[ScanResult] = []
+        self.scan_summary: ScanSummary | None = None
 
     # ------------------------------------------------------------------ lifecycle
     def on_mount(self) -> None:
@@ -207,6 +210,15 @@ class ModbusUtilityApp(App[int]):
         else:
             mode = self.active_mode or CommunicationMode.MODBUS_RTU
         self.open_configuration(mode)
+
+    def action_scan(self) -> None:
+        from .scanner import ScannerScreen
+
+        if isinstance(self.screen, ScannerScreen):
+            return
+        if not isinstance(self.screen, (MainMenuScreen, ConfigurationScreen)):
+            self.pop_screen()
+        self.push_screen(ScannerScreen())
 
     def action_planned(self, feature: str, title: str) -> None:
         if isinstance(self.screen, PlannedFeatureScreen):
