@@ -1,0 +1,7 @@
+# Modbus Utility - direct runtime dependencies (exact pins).
+# Do NOT edit casually. See docs/DEPENDENCY_MANAGEMENT.md for the update procedure.
+# The fully resolved, hash-locked set lives in requirements-lock.txt.
+textual==8.2.8
+rich==14.3.4
+pymodbus==3.16.2
+pyserial==3.5
