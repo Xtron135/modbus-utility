@@ -4,6 +4,46 @@ All notable changes to Modbus Utility are documented here.
 Dependency changes MUST be recorded in the "Dependencies" section of each release
 (see docs/DEPENDENCY_MANAGEMENT.md).
 
+## [0.3.0] - 2026-12-10 - Stage 3: Modbus scanner
+
+### Added
+- Scanner engine (`core/device_scanner.py`): scans a Unit ID range (default 1-247; TCP
+  0-255 allowed) with configurable timeout, retries, function code 01-04, register
+  address, count and delay between requests. It only sends read requests. Strategies:
+  - **quick**: one request per ID.
+  - **standard**: retries IDs that gave no reply or a garbled one.
+  - **thorough**: retries, plus a second request to confirm each hit.
+- Result classes:
+  - **responding** and **exception**: confirmed.
+  - **unverified**: CRC error, wrong unit, malformed reply, or a hit that could not be repeated.
+  - **no-response**.
+  - **error**: link failed; the remaining IDs of that target are skipped and reported.
+- Gateway exceptions 0Ah/0Bh are counted as "no response", not as devices.
+- Post-scan notes:
+  - Flags one device (or gateway) answering every Unit ID ("not many devices").
+  - Flags CRC/unverified IDs as possible wrong settings, noise, or duplicate IDs.
+  - Flags gateway behaviour.
+- Optional Read Device Identification (FC 43/14, basic objects) for confirmed IDs.
+- Modbus TCP multi-host scans (`core/ip_ranges.py`): lists, last-octet ranges, full
+  ranges and CIDR blocks (max 1024 hosts). Each host gets its own connection; an
+  unreachable host is reported and skipped.
+- Scanner page (F3):
+  - Live progress bar with ETA, counters and a results table.
+  - "Only show responding" filter (Ctrl+O), start/stop (Ctrl+R / Ctrl+X).
+  - CSV export (Ctrl+E) to the user-data `scans/` folder.
+  - Traffic monitor. Scan settings are remembered.
+- Tests for the scanner engine, strategies, multi-host, gateway, stop, link loss
+  during a scan, device identification, CSV and the scanner UI (126 tests in total).
+
+### Fixed
+- A serial port whose link was lost (USB unplugged) is released immediately, so it
+  can be reopened straight away. Before, release waited for a background task.
+- The active connection is now closed however the application ends (also Ctrl+C or
+  an error), not only through Q / Ctrl+Q.
+
+### Dependencies
+- No changes.
+
 ## [0.2.0] - 2026-12-10 - Stage 2: Connection management
 
 ### Added

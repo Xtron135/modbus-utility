@@ -131,17 +131,63 @@ class TcpSettings:
 
 ConnectionSettings = Union[SerialSettings, TcpSettings]
 
+SCAN_STRATEGIES: dict[str, str] = {
+    "quick": "Quick - one request per ID, no retries",
+    "standard": "Standard - retry IDs with no/garbled reply",
+    "thorough": "Thorough - retries + second request to confirm each hit",
+}
+SCAN_FUNCTIONS: tuple[int, ...] = (1, 2, 3, 4)
 
-def default_settings_for(mode: CommunicationMode) -> ConnectionSettings:
-    if mode.is_serial:
-        return SerialSettings()
-    return TcpSettings(port=mode.info.default_tcp_port)
+
+@dataclass
+class ScanSettings:
+    """Last used scanner parameters (persisted)."""
+
+    start_unit: int = 1
+    end_unit: int = 247
+    timeout: float = 0.5
+    retries: int = 1
+    function: int = 3
+    address: int = 0
+    count: int = 1
+    strategy: str = "standard"
+    delay: float = 0.02
+    read_device_id: bool = False
+    tcp_hosts: str = ""
+
+    def validate(self) -> list[str]:
+        errors: list[str] = []
+
+        def is_int(v: object) -> bool:
+            return isinstance(v, int) and not isinstance(v, bool)
+
+        if not (is_int(self.start_unit) and is_int(self.end_unit) and 0 <= self.start_unit <= self.end_unit <= 255):
+            errors.append("unit range must satisfy 0 <= start <= end <= 255")
+        _check_timeout("scan timeout", self.timeout, errors, lo=0.02, hi=30.0)
+        if not is_int(self.retries) or not 0 <= self.retries <= 10:
+            errors.append("retries must be 0-10")
+        if self.function not in SCAN_FUNCTIONS:
+            errors.append("function must be 01-04")
+        if not is_int(self.address) or not 0 <= self.address <= 0xFFFF:
+            errors.append("register address must be 0-65535")
+        limit = 2000 if self.function in (1, 2) else 125
+        if not is_int(self.count) or not 1 <= self.count <= limit:
+            errors.append(f"count must be 1-{limit}")
+        elif is_int(self.address) and self.address + self.count > 0x10000:
+            errors.append("address + count exceeds 65536")
+        if self.strategy not in SCAN_STRATEGIES:
+            errors.append(f"strategy must be one of {tuple(SCAN_STRATEGIES)}")
+        if not isinstance(self.delay, (int, float)) or isinstance(self.delay, bool) or not 0 <= self.delay <= 10:
+            errors.append("delay between requests must be 0-10 s")
+        if not isinstance(self.read_device_id, bool):
+            errors.append("read_device_id must be true/false")
+        if not isinstance(self.tcp_hosts, str):
+            errors.append("tcp_hosts must be text")
+        return errors
 
 
-def settings_from_dict(mode: CommunicationMode, data: Any, warnings: list[str]) -> ConnectionSettings:
-    """Build mode settings from a dict, keeping defaults for bad/missing fields."""
-    context = f"modes.{mode.key}"
-    obj = default_settings_for(mode)
+def _fill_dataclass(obj: Any, data: Any, warnings: list[str], context: str) -> Any:
+    """Copy valid, type-matching fields from ``data`` into the dataclass ``obj``."""
     if not isinstance(data, dict):
         warnings.append(f"{context}: expected an object, using defaults")
         return obj
@@ -156,6 +202,19 @@ def settings_from_dict(mode: CommunicationMode, data: Any, warnings: list[str]) 
             warnings.append(f"{context}.{f.name}: invalid type, using default {default!r}")
             continue
         setattr(obj, f.name, value)
+    return obj
+
+
+def default_settings_for(mode: CommunicationMode) -> ConnectionSettings:
+    if mode.is_serial:
+        return SerialSettings()
+    return TcpSettings(port=mode.info.default_tcp_port)
+
+
+def settings_from_dict(mode: CommunicationMode, data: Any, warnings: list[str]) -> ConnectionSettings:
+    """Build mode settings from a dict, keeping defaults for bad/missing fields."""
+    context = f"modes.{mode.key}"
+    obj = _fill_dataclass(default_settings_for(mode), data, warnings, context)
     errors = obj.validate()
     if errors:
         warnings.append(f"{context}: {'; '.join(errors)} - using defaults for this mode")
@@ -167,6 +226,7 @@ def settings_from_dict(mode: CommunicationMode, data: Any, warnings: list[str]) 
 class AppSettings:
     last_mode: str | None = None
     modes: dict[str, ConnectionSettings] = field(default_factory=dict)
+    scan: ScanSettings = field(default_factory=ScanSettings)
     schema_version: int = SCHEMA_VERSION
 
     def for_mode(self, mode: CommunicationMode) -> ConnectionSettings:
@@ -180,6 +240,7 @@ class AppSettings:
             "schema_version": SCHEMA_VERSION,
             "last_mode": self.last_mode,
             "modes": {k: asdict(v) for k, v in sorted(self.modes.items())},
+            "scan": asdict(self.scan),
         }
 
     @classmethod
@@ -208,6 +269,13 @@ class AppSettings:
                     warnings.append(f"unknown mode {key!r} ignored")
                     continue
                 settings.modes[key] = settings_from_dict(mode, value, warnings)
+        if "scan" in data:
+            scan = _fill_dataclass(ScanSettings(), data["scan"], warnings, "scan")
+            errors = scan.validate()
+            if errors:
+                warnings.append(f"scan: {'; '.join(errors)} - using default scan settings")
+                scan = ScanSettings()
+            settings.scan = scan
         return settings, warnings
 
 
@@ -238,7 +306,7 @@ class SettingsStore:
 
     def save(self, settings: AppSettings) -> None:
         """Write atomically (temp file + rename) so a crash never leaves a half-written file."""
-        for key, value in settings.modes.items():
+        for key, value in [*settings.modes.items(), ("scan", settings.scan)]:
             errors = value.validate()
             if errors:
                 raise ValueError(f"refusing to save invalid settings for {key}: {'; '.join(errors)}")

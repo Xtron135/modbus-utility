@@ -49,3 +49,17 @@ MainMenuScreen.narrow #banner { height: 3; }
 #test-unit, #test-address, #test-count { width: 10; }
 #test-fc { width: 34; }
 #test-result { height: auto; margin: 0 0 1 1; }
+
+/* ---------- stage 3: scanner ---------- */
+#scan-body { height: 1fr; }
+#scan-form { width: 52; padding: 0 1; border-right: vkey $primary-darken-2; }
+#scan-results { width: 1fr; padding: 0 1; }
+#scan-buttons, #scan-buttons2 { height: auto; margin-top: 1; }
+#scan-buttons Button, #scan-buttons2 Button { margin-right: 1; }
+#scan-table { height: 1fr; }
+#scan-notes { height: auto; max-height: 8; }
+#scan-progress { margin: 0 0 1 0; }
+.hint { margin: 0 0 0 1; }
+ScannerScreen #traffic { height: 7; }
+ScannerScreen.narrow #scan-body { layout: vertical; }
+ScannerScreen.narrow #scan-form { width: 1fr; height: 22; border-right: none; }

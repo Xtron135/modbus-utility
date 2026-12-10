@@ -133,7 +133,14 @@ class TuiTests(unittest.IsolatedAsyncioTestCase):
             await pilot.pause()
             self.assertIsInstance(app.screen, HelpScreen)
             await pilot.press("escape")
-            for key in ("f3", "f4", "f6", "f7"):
+            await pilot.press("f3")
+            await pilot.pause()
+            from modbus_utility.ui.scanner import ScannerScreen
+
+            self.assertIsInstance(app.screen, ScannerScreen)
+            await pilot.press("escape")
+            await pilot.pause()
+            for key in ("f4", "f6", "f7"):
                 await pilot.press(key)
                 await pilot.pause()
                 self.assertIsInstance(app.screen, PlannedFeatureScreen, key)
@@ -296,6 +303,107 @@ class ConnectionUiTests(unittest.IsolatedAsyncioTestCase):
                 from modbus_utility.ui.widgets import ConnectionStatus
 
                 self.assertIn("LOST", str(app.screen.query_one(ConnectionStatus).render()))
+
+
+
+@unittest.skipIf(textual is None, "textual not installed - run inside .venv")
+class ScannerUiTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.paths = DataPaths(Path(self.tmp.name))
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    async def _wait(self, pilot, predicate, tries: int = 100) -> None:
+        for _ in range(tries):
+            if predicate():
+                return
+            await pilot.pause(0.05)
+
+    async def test_scan_without_connection_explains(self) -> None:
+        from modbus_utility.ui.scanner import ScannerScreen
+
+        app = ModbusUtilityApp(self.paths)
+        async with app.run_test(size=(140, 45)) as pilot:
+            await pilot.press("f3")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, ScannerScreen)
+            await pilot.press("ctrl+r")
+            await pilot.pause()
+            self.assertIn("Not connected", str(app.screen.query_one("#scan-notes").render()))
+
+    async def test_invalid_scan_settings(self) -> None:
+        app = ModbusUtilityApp(self.paths)
+        async with app.run_test(size=(140, 45)) as pilot:
+            await pilot.press("f3")
+            await pilot.pause()
+            app.screen.query_one("#end_unit", Input).value = "300"
+            await pilot.press("ctrl+r")
+            await pilot.pause()
+            self.assertIn("Cannot start", str(app.screen.query_one("#scan-notes").render()))
+
+    async def test_connected_scan_stop_export(self) -> None:
+        from textual.widgets import DataTable
+
+        from fakes import fake_tcp_device
+
+        async with fake_tcp_device(units=(2, 4)) as port:
+            app = ModbusUtilityApp(self.paths)
+            async with app.run_test(size=(140, 45)) as pilot:
+                await pilot.press("2")
+                await pilot.pause()
+                app.screen.query_one("#host", Input).value = "127.0.0.1"
+                app.screen.query_one("#port", Input).value = str(port)
+                await pilot.press("f8")
+                await self._wait(pilot, lambda: app.connection.connected)
+                await pilot.press("f3")
+                await pilot.pause()
+                scr = app.screen
+                scr.query_one("#end_unit", Input).value = "6"
+                scr.query_one("#timeout", Input).value = "50"
+                scr.query_one("#delay", Input).value = "0"
+                await pilot.press("ctrl+r")
+                await self._wait(pilot, lambda: app.scan_summary is not None and app.scan_summary.duration_s > 0)
+                await pilot.pause(0.2)
+                self.assertEqual(app.scan_summary.confirmed, 2)
+                table = scr.query_one("#scan-table", DataTable)
+                self.assertEqual(table.row_count, 6)
+                await pilot.press("ctrl+o")
+                await pilot.pause()
+                self.assertEqual(table.row_count, 2)
+                await pilot.press("ctrl+e")
+                await pilot.pause()
+                self.assertEqual(len(list(self.paths.scans_dir.glob("scan-*.csv"))), 1)
+                # long scan, then stop
+                scr.query_one("#end_unit", Input).value = "247"
+                await pilot.press("ctrl+r")
+                await pilot.pause(0.3)
+                await pilot.press("ctrl+x")
+                await self._wait(pilot, lambda: scr.scanner is None)
+                self.assertTrue(app.scan_summary.stopped)
+                self.assertLess(app.scan_summary.done, 247)
+                # settings persisted
+                self.assertEqual(app.settings.scan.end_unit, 247)
+
+    async def test_multi_host_scan_without_f8(self) -> None:
+        from fakes import fake_tcp_device
+
+        async with fake_tcp_device(units=(1,)) as port:
+            app = ModbusUtilityApp(self.paths)
+            app.settings.for_mode(CommunicationMode.MODBUS_TCP).port = port
+            async with app.run_test(size=(140, 45)) as pilot:
+                await pilot.press("f3")
+                await pilot.pause()
+                scr = app.screen
+                scr.query_one("#tcp_hosts", Input).value = "127.0.0.1, localhost"
+                scr.query_one("#end_unit", Input).value = "2"
+                scr.query_one("#timeout", Input).value = "50"
+                await pilot.press("ctrl+r")
+                await self._wait(pilot, lambda: app.scan_summary is not None and app.scan_summary.duration_s > 0)
+                self.assertEqual(app.scan_summary.total, 4)
+                self.assertEqual(app.scan_summary.confirmed, 2)
+                self.assertFalse(app.connection.connected, "multi-host scans use their own connections")
 
 
 if __name__ == "__main__":

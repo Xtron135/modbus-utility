@@ -103,6 +103,55 @@ def build_read_pdu(function: int, address: int, count: int) -> bytes:
     return struct.pack(">BHH", function, address, count)
 
 
+# ----- Read Device Identification (FC 0x2B / MEI 0x0E) -----
+DEVICE_ID_OBJECTS = {
+    0x00: "VendorName",
+    0x01: "ProductCode",
+    0x02: "MajorMinorRevision",
+    0x03: "VendorUrl",
+    0x04: "ProductName",
+    0x05: "ModelName",
+    0x06: "UserApplicationName",
+}
+
+
+def build_device_id_pdu(read_code: int = 1, object_id: int = 0) -> bytes:
+    """FC43/14 request. read_code 1 = basic, 2 = regular, 3 = extended, 4 = one object."""
+    if read_code not in (1, 2, 3, 4) or not 0 <= object_id <= 255:
+        raise ValueError("invalid device identification request")
+    return bytes([0x2B, 0x0E, read_code, object_id])
+
+
+def decode_device_id(pdu: bytes) -> dict[int, bytes]:
+    """Objects of a FC43/14 response PDU (function byte included)."""
+    if len(pdu) < 7 or pdu[0] != 0x2B or pdu[1] != 0x0E:
+        raise InvalidResponse("not a device identification response")
+    count = pdu[6]
+    pos = 7
+    objects: dict[int, bytes] = {}
+    for _ in range(count):
+        if pos + 2 > len(pdu):
+            raise InvalidResponse("truncated device identification object list")
+        obj_id, length = pdu[pos], pdu[pos + 1]
+        value = pdu[pos + 2: pos + 2 + length]
+        if len(value) != length:
+            raise InvalidResponse("truncated device identification object")
+        objects[obj_id] = value
+        pos += 2 + length
+    return objects
+
+
+def format_device_id(objects: dict[int, bytes]) -> str:
+    """'Vendor / Product / Rev' style summary, non-printable bytes escaped."""
+    parts = []
+    for obj_id in sorted(objects):
+        text = objects[obj_id].decode("latin-1")
+        text = "".join(ch if ch.isprintable() else f"\\x{ord(ch):02x}" for ch in text).strip()
+        if text:
+            parts.append(text)
+    return " / ".join(parts)
+
+
 def rtu_frame(unit: int, pdu: bytes) -> bytes:
     body = bytes([unit]) + pdu
     return body + crc16_modbus_bytes(body)

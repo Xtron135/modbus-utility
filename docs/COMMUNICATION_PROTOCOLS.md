@@ -24,7 +24,7 @@ ADU: MBAP `[transaction id 2B][protocol 0 2B][length 2B][unit 1B]` + PDU.
   unit ID to the serial device address.
 * TCP_NODELAY is set so small requests leave immediately.
 
-## Supported Modbus functions (Stage 2)
+## Supported Modbus functions
 
 | FC | Function | Max count |
 |---|---|---|
@@ -32,10 +32,19 @@ ADU: MBAP `[transaction id 2B][protocol 0 2B][length 2B][unit 1B]` + PDU.
 | 02 | Read Discrete Inputs | 2000 |
 | 03 | Read Holding Registers | 125 |
 | 04 | Read Input Registers | 125 |
+| 43/14 | Read Device Identification | - |
 
 Addresses are the 0-based protocol addresses (holding register "40001" = 0).
 Write functions and vendor-specific sequences come with the Unit ID manager
 (Stage 4) and the HEX command builder (Stage 5).
+
+## Read Device Identification (FC 43 / MEI 14)
+
+Request `2B 0E 01 00` (basic objects, starting at object 0). Response objects:
+0 VendorName, 1 ProductCode, 2 MajorMinorRevision (3-6 in regular/extended).
+Used by the scanner on confirmed IDs; unsupported devices answer exception 01.
+RTU replies have no length field for this function, so the end of frame is found by
+the inter-character silence.
 
 ## Result states
 

@@ -101,9 +101,52 @@ the Linux driver has no RS485 mode, RTS is switched in software around each
 write; this works with most adapters but the switching delay depends on the OS,
 so very fast replies at high baud rates can be cut off.
 
+## Modbus device scanner (F3)
+
+The scanner checks a range of Unit IDs. It only sends **read** requests.
+
+**What it scans**
+- *Through the active connection*: connect first in MODBUS RTU or MODBUS TCP (F2, then F8).
+- *TCP host list*: fill in **TCP hosts**, e.g. `192.168.1.10, 192.168.1.20-30, 10.0.0.0/28`.
+  The scanner opens its own connection to each host. It uses the port and timeouts
+  from the MODBUS TCP page, and no F8 is needed.
+
+**Settings**
+
+| Field | Notes |
+|---|---|
+| Start / End Unit ID | RTU 1-247 (0 is broadcast, never scanned). TCP 0-255. |
+| Function, register address, count | The read sent to every ID. Pick a register that exists on your devices. An *exception* reply still proves the device is there. |
+| Timeout (ms) | Wait per request. RTU at 9600 baud: 100-300 ms. Gateways or slow devices: 500-1000 ms. |
+| Retries | Extra attempts for IDs with no reply or a garbled reply (*standard* / *thorough*). |
+| Strategy | **Quick**: 1 request per ID. **Standard**: retries. **Thorough**: retries plus a second request to confirm each hit. |
+| Delay (ms) | Pause between requests. Some devices and gateways need 20-50 ms. |
+| Read device identification | Asks confirmed IDs for vendor / product / revision (FC 43/14). Many devices don't support this; they show *(FC43 not supported)*. |
+
+**Shortcuts**: **Ctrl+R** start, **Ctrl+X** stop (after the request in flight),
+**Ctrl+O** only show responding IDs, **Ctrl+E** export to CSV (user-data `scans/` folder).
+The progress bar shows an ETA. Before starting, the worst-case time (nothing answers) is shown.
+
+**Result status**
+
+| Status | Meaning |
+|---|---|
+| RESPONDING | Valid reply: confirmed. |
+| EXCEPTION | Modbus exception reply. The device exists but rejected the request: confirmed. |
+| UNVERIFIED | Something answered but it can't be trusted (CRC error, wrong unit, malformed), or with *thorough* it did not answer twice. |
+| NO-RESPONSE | Nothing within the timeout, or a gateway reported 0Ah/0Bh (no device behind it). |
+| ERROR | The port or socket failed (e.g. host unreachable). The remaining IDs of that target are skipped. |
+
+> A confirmed Unit ID means *something answered at that address*. It is not proof
+> of one separate physical device. Watch the notes under the table:
+> - **"N of N Unit IDs answered with identical data"**: one TCP device or gateway is
+>   ignoring the Unit ID.
+> - **CRC / unverified at an ID**: wrong serial settings, noise or termination problems,
+>   or **two devices sharing that ID**.
+
 ## Shortcuts
 
-F1 help · F2 configuration · F3 scanner (Stage 3) · F4 raw terminal (Stage 6) ·
+F1 help · F2 configuration · F3 scanner · F4 raw terminal (Stage 6) ·
 F5 refresh · F6 device profiles (Stage 5) · F7 HEX builder (Stage 5) · F8 connect ·
 F10 disconnect · Ctrl+T test read · Ctrl+P connection profiles ·
 Q / Ctrl+Q quit. Everything is reachable by keyboard (Tab / Shift+Tab between fields).

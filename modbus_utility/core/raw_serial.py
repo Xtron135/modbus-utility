@@ -149,8 +149,23 @@ class SerialLink(Link):
         PORT_REGISTRY.release(self.settings.port.strip())
 
     def _on_lost(self, reason: str) -> None:
+        was_open = self._open
         super()._on_lost(reason)
-        # release resources once the link is known dead
-        asyncio.ensure_future(self._close_impl())
+        if not was_open:
+            return
+        # Release the port synchronously so it can be reopened right away (e.g. after the
+        # USB adapter is plugged back in), then close the handle without blocking the loop.
+        self._stop.set()
+        PORT_REGISTRY.release(self.settings.port.strip())
+        ser, self._serial = self._serial, None
+        if ser is not None:
+            threading.Thread(target=_quiet_close, args=(ser,), daemon=True).start()
+
+
+def _quiet_close(ser) -> None:
+    try:
+        ser.close()
+    except Exception:  # noqa: BLE001
+        pass
 
 
