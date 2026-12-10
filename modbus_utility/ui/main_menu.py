@@ -92,9 +92,7 @@ class MainMenuScreen(Screen[None]):
         details.append("Enter / F2", style="bold cyan")
         details.append(" configure this mode")
         self.query_one("#mode-details", Static).update(details)
-        active = app.active_mode
-        summary = app.settings.for_mode(active).summary() if active and active.key in app.settings.modes else None
-        self.query_one("#status", ConnectionStatus).show(active.title if active else None, summary)
+        app.refresh_status()
 
     # ------------------------------------------------------------------ events
     def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:

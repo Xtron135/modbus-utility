@@ -1,0 +1,162 @@
+"""Owns the single active connection and broadcasts its state.
+
+Only one connection exists at a time. Requests and UI callbacks all run on the
+asyncio loop (Textual's), so no extra locking is needed here.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from enum import Enum
+from typing import Callable
+
+from ..config.settings import ConnectionSettings, SerialSettings, TcpSettings
+from .modbus_client import ModbusClient
+from .modes import CommunicationMode
+from .raw_serial import SerialLink
+from .raw_tcp import TcpLink
+from .transport import Link, LinkError, TrafficListener
+
+log = logging.getLogger(__name__)
+
+
+class ConnectionState(str, Enum):
+    DISCONNECTED = "disconnected"
+    CONNECTING = "connecting"
+    CONNECTED = "connected"
+    DISCONNECTING = "disconnecting"
+    LOST = "lost"
+
+
+@dataclass(frozen=True)
+class StateChange:
+    state: ConnectionState
+    mode: CommunicationMode | None
+    message: str
+
+
+StateListener = Callable[[StateChange], None]
+
+
+class AlreadyConnectedError(LinkError):
+    pass
+
+
+def create_link(mode: CommunicationMode, settings: ConnectionSettings) -> Link:
+    if mode.is_serial:
+        if not isinstance(settings, SerialSettings):
+            raise TypeError("serial mode needs SerialSettings")
+        return SerialLink(settings)
+    if not isinstance(settings, TcpSettings):
+        raise TypeError("TCP mode needs TcpSettings")
+    return TcpLink(settings)
+
+
+class ConnectionManager:
+    def __init__(self) -> None:
+        self.state = ConnectionState.DISCONNECTED
+        self.mode: CommunicationMode | None = None
+        self.settings: ConnectionSettings | None = None
+        self.link: Link | None = None
+        self.modbus: ModbusClient | None = None
+        self.last_error = ""
+        self._state_listeners: list[StateListener] = []
+        self._traffic_listeners: list[TrafficListener] = []
+
+    # ------------------------------------------------------------------ listeners
+    def add_state_listener(self, cb: StateListener) -> None:
+        self._state_listeners.append(cb)
+
+    def add_traffic_listener(self, cb: TrafficListener) -> None:
+        self._traffic_listeners.append(cb)
+
+    def _set_state(self, state: ConnectionState, message: str) -> None:
+        self.state = state
+        log.info("connection %s: %s", state.value, message)
+        change = StateChange(state, self.mode, message)
+        for cb in list(self._state_listeners):
+            try:
+                cb(change)
+            except Exception:  # noqa: BLE001
+                log.exception("state listener failed")
+
+    # ------------------------------------------------------------------ properties
+    @property
+    def connected(self) -> bool:
+        return self.state is ConnectionState.CONNECTED
+
+    @property
+    def busy(self) -> bool:
+        return self.state in (ConnectionState.CONNECTING, ConnectionState.DISCONNECTING)
+
+    def describe(self) -> str:
+        if self.link is None or self.mode is None:
+            return ""
+        return f"{self.link.description}  {self.link.stats.summary()}"
+
+    # ------------------------------------------------------------------ actions
+    async def connect(self, mode: CommunicationMode, settings: ConnectionSettings) -> list[str]:
+        """Open the link for ``mode``. Returns informational notes. Raises LinkError."""
+        if self.connected or self.busy:
+            raise AlreadyConnectedError(f"already {self.state.value} ({self.mode.title if self.mode else ''}); "
+                                        "disconnect first")
+        errors = settings.validate()
+        if errors:
+            raise LinkError("invalid settings: " + "; ".join(errors))
+        self.mode, self.settings = mode, settings
+        link = create_link(mode, settings)
+        for cb in self._traffic_listeners:
+            link.add_traffic_listener(cb)
+        link.add_lost_listener(self._on_lost)
+        self._set_state(ConnectionState.CONNECTING, f"opening {link.description}")
+        try:
+            await link.open()
+        except LinkError as exc:
+            self.last_error = str(exc)
+            self.link = None
+            self._set_state(ConnectionState.DISCONNECTED, f"connect failed: {exc}")
+            raise
+        except Exception as exc:  # noqa: BLE001 - unexpected OS errors become LinkErrors
+            self.last_error = str(exc)
+            self.link = None
+            self._set_state(ConnectionState.DISCONNECTED, f"connect failed: {exc}")
+            raise LinkError(str(exc)) from exc
+        self.link = link
+        self.modbus = None
+        if mode is CommunicationMode.MODBUS_RTU:
+            assert isinstance(settings, SerialSettings)
+            self.modbus = ModbusClient(link, "rtu", settings.read_timeout, settings.baudrate)
+        elif mode is CommunicationMode.MODBUS_TCP:
+            assert isinstance(settings, TcpSettings)
+            self.modbus = ModbusClient(link, "tcp", settings.receive_timeout)
+        notes = list(getattr(link, "notes", []))
+        if isinstance(link, TcpLink) and link.peer:
+            notes.append(f"connected to {link.peer}")
+        if mode.is_serial:
+            notes.append("serial port opened - a Modbus/RS485 device is only confirmed by a reply")
+        self._set_state(ConnectionState.CONNECTED, f"{mode.title}: {link.description}")
+        return notes
+
+    async def disconnect(self, reason: str = "disconnected by user") -> bool:
+        """Close the active link. Returns False if there was nothing to close."""
+        link = self.link
+        if link is None or self.state is ConnectionState.DISCONNECTING:
+            if self.state is ConnectionState.LOST:
+                self._set_state(ConnectionState.DISCONNECTED, "cleared lost connection")
+                return True
+            return False
+        self._set_state(ConnectionState.DISCONNECTING, reason)
+        try:
+            await link.close()
+        finally:
+            self.link = None
+            self.modbus = None
+            self._set_state(ConnectionState.DISCONNECTED, reason)
+        return True
+
+    def _on_lost(self, reason: str) -> None:
+        self.last_error = reason
+        self.link = None
+        self.modbus = None
+        self._set_state(ConnectionState.LOST, reason)

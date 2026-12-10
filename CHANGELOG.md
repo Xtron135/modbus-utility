@@ -4,6 +4,42 @@ All notable changes to Modbus Utility are documented here.
 Dependency changes MUST be recorded in the "Dependencies" section of each release
 (see docs/DEPENDENCY_MANAGEMENT.md).
 
+## [0.2.0] - 2026-12-10 - Stage 2: Connection management
+
+### Added
+- Byte-level link layer (`core/transport.py`, `core/raw_serial.py`, `core/raw_tcp.py`):
+  asynchronous serial (pyserial, reader thread) and TCP (asyncio streams) links with
+  TX/RX statistics and timestamped traffic records that keep the exact raw bytes.
+- Exclusive serial access: in-process port registry plus pyserial's OS-level exclusive
+  lock; a port in use reports a clear "in use" error.
+- RS485 direction control: driver RS485 mode (Linux TIOCSRS485 / Windows RTS toggle),
+  with software RTS toggling as a fallback on POSIX when the driver has no RS485 mode.
+- Modbus RTU / TCP framing and client (`core/modbus_protocol.py`, `core/modbus_client.py`,
+  `core/checksum.py`): CRC16, MBAP, function 01-04 reads, 3.5-char bus silence,
+  stale-input discard, transaction-id matching, and precise result states
+  (ok / timeout / crc-error / wrong-unit / exception / invalid / link-error).
+- Connection manager (`core/connection_manager.py`): one active connection, states
+  connecting / connected / disconnecting / lost, unexpected disconnect detection
+  (USB unplug, remote close).
+- Connection profiles (`config/connection_profiles.py`): named JSON profiles in the
+  user-data `connections/` folder with validation, overwrite/delete confirmation.
+- UI: Connect (F8) / Disconnect (F10), live status bar (state, endpoint, TX/RX bytes),
+  Modbus "test read" panel (Ctrl+T) showing TX/RX HEX, timing and decoded values,
+  traffic monitor, connection profile manager (Ctrl+P), confirmation dialogs.
+- Tests: client verified against pymodbus' server over TCP and over a virtual serial
+  cable (ptys), scripted faulty devices, manager/profile/UI tests (110+ tests).
+- docs/COMMUNICATION_PROTOCOLS.md.
+
+### Changed
+- Connecting saves the used settings for that mode (same as Ctrl+S).
+- F6 footer label is now "Devices" (device profiles) to avoid confusion with
+  connection profiles.
+
+### Dependencies
+- No changes. pymodbus stays in the lock: its server is the reference device in the
+  test suite and is planned for the simulation mode; the client side uses the
+  project's own framing so raw bytes and vendor-specific packets stay under control.
+
 ## [0.1.0] - 2026-12-10 - Stage 1: Application foundation
 
 ### Added

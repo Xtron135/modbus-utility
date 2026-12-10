@@ -49,24 +49,100 @@ class EventLog(RichLog):
         self._shown = len(events)
 
 
+STATE_BADGES = {
+    "connected": (" ● CONNECTED ", "bold black on green"),
+    "connecting": (" ◌ CONNECTING ", "bold black on yellow"),
+    "disconnecting": (" ◌ DISCONNECTING ", "bold black on yellow"),
+    "lost": (" ✖ CONNECTION LOST ", "bold white on dark_orange3"),
+    "disconnected": (" ○ DISCONNECTED ", "bold white on red3"),
+}
+
+
 class ConnectionStatus(Static):
-    """One-line connection status indicator."""
+    """One-line connection status indicator (filled in by the app)."""
 
     DEFAULT_CSS = """
     ConnectionStatus { height: 1; padding: 0 1; background: $panel; }
     """
 
-    def show(self, mode_title: str | None, summary: str | None, connected: bool = False) -> None:
+    def on_mount(self) -> None:
+        refresh = getattr(self.app, "refresh_status", None)
+        if refresh:
+            refresh()
+
+    def show(self, state: str, title: str | None, detail: str | None) -> None:
+        label, style = STATE_BADGES.get(state, STATE_BADGES["disconnected"])
         text = Text()
-        if connected:
-            text.append(" ● CONNECTED ", style="bold black on green")
-        else:
-            text.append(" ○ DISCONNECTED ", style="bold white on red3")
+        text.append(label, style=style)
         text.append("  ")
-        text.append(mode_title or "No mode selected", style="bold")
-        if summary:
-            text.append(f"  {summary}", style="dim")
+        text.append(title or "No mode selected", style="bold")
+        if detail:
+            text.append(f"  {detail}", style="dim")
         self.update(text)
+
+
+class TrafficMonitor(RichLog):
+    """Live TX/RX monitor: timestamp, direction, length and the exact bytes in HEX."""
+
+    DEFAULT_CSS = """
+    TrafficMonitor { height: 10; border: round $secondary; }
+    """
+
+    def __init__(self, **kwargs) -> None:
+        super().__init__(wrap=False, markup=False, highlight=False, max_lines=2000, **kwargs)
+        self.border_title = "Traffic monitor (HEX)"
+
+    def on_mount(self) -> None:
+        for record in list(getattr(self.app, "traffic", []))[-200:]:
+            self.add_record(record)
+
+    def add_record(self, record) -> None:
+        line = Text()
+        line.append(record.time.strftime("%H:%M:%S.%f")[:-3] + " ", style="dim")
+        line.append(f"{record.direction} ", style="bold green" if record.direction == "TX" else "bold cyan")
+        line.append(f"[{len(record.data):>3}] ", style="dim")
+        line.append(record.data.hex(" ").upper())
+        if record.note:
+            line.append(f"  {record.note}", style="italic dim")
+        self.write(line)
+
+
+class ConfirmScreen(ModalScreen[bool]):
+    """Yes/No confirmation dialog (Esc = No)."""
+
+    BINDINGS = [Binding("escape,n", "answer(False)", "No"), Binding("y", "answer(True)", "Yes")]
+    DEFAULT_CSS = """
+    ConfirmScreen { align: center middle; }
+    ConfirmScreen > Vertical {
+        width: 64; height: auto; border: thick $warning; background: $surface; padding: 1 2;
+    }
+    ConfirmScreen Horizontal { height: auto; margin-top: 1; }
+    ConfirmScreen Button { margin-right: 2; }
+    """
+
+    def __init__(self, question: str, yes_label: str = "Yes") -> None:
+        super().__init__()
+        self.question = question
+        self.yes_label = yes_label
+
+    def compose(self) -> ComposeResult:
+        from textual.containers import Horizontal
+        from textual.widgets import Button
+
+        with Vertical():
+            yield Static(self.question)
+            with Horizontal():
+                yield Button(f"{self.yes_label} (Y)", id="yes", variant="warning")
+                yield Button("Cancel (N/Esc)", id="no")
+
+    def on_mount(self) -> None:
+        self.query_one("#no").focus()
+
+    def on_button_pressed(self, event) -> None:
+        self.dismiss(event.button.id == "yes")
+
+    def action_answer(self, value: bool) -> None:
+        self.dismiss(value)
 
 
 HELP_TEXT = """\
@@ -83,7 +159,10 @@ HELP_TEXT = """\
 | **F5** | Refresh (re-detect serial ports) |
 | **F6** | Device profiles *(Stage 5)* |
 | **F7** | HEX command builder *(Stage 5)* |
+| **F8** | Connect (on a configuration page) |
 | **F10** | Disconnect |
+| **Ctrl+P** | Connection profiles (on a configuration page) |
+| **Ctrl+T** | Modbus test read (on a Modbus configuration page) |
 | **Esc** | Back / close |
 | **Ctrl+S** | Save configuration (on configuration pages) |
 | **Tab / Shift+Tab** | Move between fields |
@@ -94,6 +173,12 @@ HELP_TEXT = """\
 Pick a communication mode with the arrow keys and press **Enter** (or **F2**)
 to open its configuration page. Settings are saved per mode and restored on
 the next start.
+
+## Connecting
+Open a mode's configuration page, check the settings and press **F8**. The
+status bar turns green when the port/socket is open. For serial modes an open
+port does not prove a device is attached: use **Ctrl+T** (test read) on the
+Modbus pages to confirm a reply. **F10** disconnects from any page.
 
 ## Where is my data?
 Settings, logs and device profiles are stored outside the program folder so
