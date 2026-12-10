@@ -98,7 +98,13 @@ class ModbusUtilityApp(App[int]):
         for warning in self._load_warnings:
             self.log_event(f"Settings: {warning}", "warn")
 
-    def on_unmount(self) -> None:
+    async def on_unmount(self) -> None:
+        # However the app ends (Q, Ctrl+C, test harness), never leave a port/socket open.
+        if self.connection.link is not None:
+            try:
+                await self.connection.disconnect("application exit")
+            except Exception:  # noqa: BLE001 - shutting down anyway
+                log.exception("disconnect on exit failed")
         close_logging()
 
     # ------------------------------------------------------------------ shared helpers

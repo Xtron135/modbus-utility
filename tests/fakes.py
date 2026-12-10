@@ -194,7 +194,10 @@ async def fake_tcp_device(units=(1,), mode: str = "listed", device_id: dict[int,
     """
     import struct
 
+    writers = set()
+
     async def handle(reader, writer):
+        writers.add(writer)
         try:
             while True:
                 header = await reader.readexactly(7)
@@ -211,6 +214,7 @@ async def fake_tcp_device(units=(1,), mode: str = "listed", device_id: dict[int,
         except (asyncio.IncompleteReadError, ConnectionError):
             pass
         finally:
+            writers.discard(writer)
             writer.close()
 
     server = await asyncio.start_server(handle, "127.0.0.1", 0)
@@ -218,7 +222,9 @@ async def fake_tcp_device(units=(1,), mode: str = "listed", device_id: dict[int,
         yield server.sockets[0].getsockname()[1]
     finally:
         server.close()
-        await server.wait_closed()
+        for w in list(writers):  # Python 3.12+: wait_closed() waits for open client connections
+            w.close()
+        await asyncio.wait_for(server.wait_closed(), 5)
 
 
 def rtu_device_handler(units, device_id=None, crc_error_units=()):
