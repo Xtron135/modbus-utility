@@ -76,7 +76,11 @@ Use at least one device with a known Unit ID and baud rate.
 - [ ] 4.3 Adapter/HAT that needs RTS (e.g. Pi UART + MAX485 with DE/RE on RTS): "RTS high while transmitting" → works; "auto" → no replies (documents the need).
 - [ ] 4.4 Scan 1-247, standard strategy → the device is CONFIRMED at its ID; nothing else confirmed (single device).
 - [ ] 4.5 Two or more devices on the bus → all found; response times plausible.
-- [ ] 4.6 Wrong baud or parity → no CONFIRMED IDs; CRC/UNVERIFIED notes suggest checking settings.
+- [ ] 4.6 Wrong parity → no CONFIRMED IDs; CRC/UNVERIFIED notes suggest checking settings.
+- [ ] 4.6a Auto sweep: set the device to 19200 (or 4800 / 115200), keep the app at 9600, scan with *Auto* on → found at step "19200 baud, FC03"; the save-baud dialog appears; Change Unit ID works without reconnecting.
+- [ ] 4.6b Auto sweep, device at a baud rate outside the list (e.g. 38400) → all 16 steps run, link goes back to 9600, the custom dialog appears; entering 38400 finds the device.
+- [ ] 4.6c Device that only supports FC04 (input registers) → found at "9600 baud, FC04" (or FC03 exception counts as found).
+- [ ] 4.6d Stop (Ctrl+X) in the middle of the sweep → stops; the link returns to the original baud rate.
 - [ ] 4.7 Stop a running scan (Ctrl+X) → stops after the current request; partial results kept; Ctrl+E exports CSV.
 - [ ] 4.8 FC43 device identification enabled → info shown for devices that support it, harmless for others.
 - [ ] 4.9 Baud rates used in the field (9600, 19200, 38400, 115200) and parities (8N1, 8E1, 8N2) each give a clean test read.

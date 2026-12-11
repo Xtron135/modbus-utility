@@ -136,6 +136,16 @@ class Link(ABC):
         self._open = False
         await self._close_impl()
 
+    async def set_baudrate(self, baudrate: int) -> None:
+        """Change the baud rate of an open serial link (other settings stay). Raises LinkError."""
+        if not self._open:
+            raise LinkError("link is not open")
+        await self._set_baudrate_impl(baudrate)
+        self.clear_input()  # bytes received at the old speed are garbage now
+
+    async def _set_baudrate_impl(self, baudrate: int) -> None:
+        raise LinkError("this link has no baud rate")
+
     async def write(self, data: bytes, note: str = "",
                     masked: tuple[tuple[int, int], ...] = ()) -> None:
         if not self._open:

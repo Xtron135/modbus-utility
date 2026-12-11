@@ -7,7 +7,7 @@ asyncio loop (Textual's), so no extra locking is needed here.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Callable
 
@@ -48,7 +48,7 @@ def create_link(mode: CommunicationMode, settings: ConnectionSettings, simulate:
         from .simulator import SimulatedLink
 
         kind = {CommunicationMode.MODBUS_RTU: "rtu", CommunicationMode.MODBUS_TCP: "tcp"}.get(mode, "echo")
-        return SimulatedLink(kind, settings.summary())
+        return SimulatedLink(kind, settings.summary(), settings if mode.is_serial else None)
     if mode.is_serial:
         if not isinstance(settings, SerialSettings):
             raise TypeError("serial mode needs SerialSettings")
@@ -162,6 +162,27 @@ class ConnectionManager:
             notes.append("serial port opened - a Modbus/RS485 device is only confirmed by a reply")
         self._set_state(ConnectionState.CONNECTED, f"{mode.title}: {link.description}")
         return notes
+
+    async def set_baudrate(self, baudrate: int) -> None:
+        """Switch the open Modbus RTU link to another baud rate (used by the scanner's auto sweep).
+
+        Only the live link changes; the saved configuration is not touched. Raises LinkError.
+        """
+        if self.link is None or not self.connected or not isinstance(self.settings, SerialSettings):
+            raise LinkError("no open serial connection")
+        await self.link.set_baudrate(baudrate)
+        for client in (self.modbus, self._packet_client):
+            if client is not None and client.link is self.link:
+                client.baudrate = baudrate
+        self.settings = replace(self.settings, baudrate=baudrate)
+        self._set_state(ConnectionState.CONNECTED, f"{self.mode.title if self.mode else ''}: {self.link.description}")
+
+    @property
+    def baudrate(self) -> int | None:
+        """Baud rate of the open serial link (None for TCP / not connected)."""
+        if self.connected and isinstance(self.settings, SerialSettings):
+            return self.settings.baudrate
+        return None
 
     async def disconnect(self, reason: str = "disconnected by user") -> bool:
         """Close the active link. Returns False if there was nothing to close."""

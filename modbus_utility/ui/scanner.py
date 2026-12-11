@@ -10,15 +10,18 @@ from textual import events
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.screen import Screen
+from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, Checkbox, DataTable, Footer, Header, Input, Label, ProgressBar, Select, Static
 
-from ..config.settings import SCAN_STRATEGIES, ScanSettings, TcpSettings
+from ..config.settings import SCAN_STRATEGIES, ScanSettings, SerialSettings, TcpSettings
 from ..core.device_scanner import (
-    CONFIRMED_STATES,
+    AUTO_BAUDRATES,
+    AUTO_FUNCTIONS,
     DeviceScanner,
     ScanResult,
+    ScanStep,
     ScanSummary,
+    build_steps,
     estimate_seconds,
     unit_range,
 )
@@ -26,8 +29,9 @@ from ..core.ip_ranges import HostListError, parse_hosts
 from ..core.modbus_protocol import READ_FUNCTIONS
 from ..core.modes import CommunicationMode
 from ..core.scan_export import export_csv
+from ..core.transport import LinkError
 from .configuration import ConfigurationScreen
-from .widgets import ConnectionStatus, TrafficMonitor
+from .widgets import ConfirmScreen, ConnectionStatus, TrafficMonitor
 
 MODBUS_MODES = (CommunicationMode.MODBUS_RTU, CommunicationMode.MODBUS_TCP)
 
@@ -60,6 +64,20 @@ def _ms(text: str, name: str, errors: list[str]) -> float:
         return -1.0
 
 
+def _duration(seconds: float) -> str:
+    if seconds < 90:
+        return f"{seconds:.0f} s"
+    if seconds < 5400:
+        return f"{seconds / 60:.0f} min"
+    return f"{seconds / 3600:.1f} h"
+
+
+def new_summary(saved: SerialSettings, baud: int) -> str:
+    from dataclasses import replace
+
+    return replace(saved, baudrate=baud).summary()
+
+
 class FormRow(Horizontal):
     DEFAULT_CSS = """
     FormRow { height: auto; }
@@ -69,6 +87,77 @@ class FormRow(Horizontal):
 
     def __init__(self, label: str, *children, **kwargs) -> None:
         super().__init__(Label(label), *children, **kwargs)
+
+
+FUNCTION_OPTIONS = [(f"{int(fc):02d} {name}", int(fc)) for fc, (name, _) in READ_FUNCTIONS.items()]
+
+
+def _combo(r: ScanResult) -> str:
+    return (f"{r.baudrate}/" if r.baudrate else "") + f"FC{r.function:02d}"
+
+
+class CustomScanScreen(ModalScreen["ScanStep | None"]):
+    """Shown when the automatic sweep found nothing: one more try with a custom baud rate / function."""
+
+    BINDINGS = [Binding("escape", "cancel", "Not now")]
+    DEFAULT_CSS = """
+    CustomScanScreen { align: center middle; }
+    CustomScanScreen > Vertical {
+        width: 80%; max-width: 96; min-width: 50; height: auto; max-height: 90%;
+        border: thick $warning; background: $surface; padding: 1 2;
+    }
+    CustomScanScreen FormRow { height: auto; }
+    CustomScanScreen Horizontal#custom-buttons { height: auto; margin-top: 1; }
+    CustomScanScreen Button { margin-right: 2; }
+    """
+
+    def __init__(self, message: str, baudrate: int | None, function: int) -> None:
+        super().__init__()
+        self.message = message
+        self.baudrate = baudrate  # None = Modbus TCP (no baud rate)
+        self.function = function
+
+    def compose(self) -> ComposeResult:
+        with Vertical():
+            yield Static(self.message, id="custom-message")
+            if self.baudrate is not None:
+                yield FormRow("Baud rate", Input(str(self.baudrate), type="integer", id="custom_baud",
+                                                 placeholder="e.g. 38400, 57600, 1200"))
+            yield FormRow("Function", Select(FUNCTION_OPTIONS, value=self.function, allow_blank=False,
+                                             id="custom_function"))
+            yield Static("", id="custom-error", classes="msg-error")
+            with Horizontal(id="custom-buttons"):
+                yield Button("Scan with these", id="custom-scan", variant="success")
+                yield Button("Not now (Esc)", id="custom-cancel")
+
+    def on_mount(self) -> None:
+        target = "#custom_baud" if self.baudrate is not None else "#custom_function"
+        self.query_one(target).focus()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        self._submit()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "custom-scan":
+            self._submit()
+        else:
+            self.dismiss(None)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+    def _submit(self) -> None:
+        baud = None
+        if self.baudrate is not None:
+            text = self.query_one("#custom_baud", Input).value.strip()
+            try:
+                baud = int(text, 10)
+            except ValueError:
+                baud = -1
+            if not 50 <= baud <= 4_000_000:
+                self.query_one("#custom-error", Static).update(f"'{escape(text)}' is not a baud rate (50-4000000)")
+                return
+        self.dismiss(ScanStep(baud, int(self.query_one("#custom_function", Select).value)))
 
 
 class ScannerScreen(Screen[None]):
@@ -85,6 +174,7 @@ class ScannerScreen(Screen[None]):
     def __init__(self) -> None:
         super().__init__()
         self.scanner: DeviceScanner | None = None
+        self._restore_baud: int | None = None  # baud rate to go back to when the sweep finds nothing
 
     @property
     def mu_app(self) -> "ModbusUtilityApp":
@@ -105,11 +195,27 @@ class ScannerScreen(Screen[None]):
                     yield Button("Connect (F8)", id="connect", variant="success")
                     yield Button("Settings (F2)", id="settings")
                     yield Button("Disconnect", id="disconnect", variant="error")
-                yield Static("[b]2. Scan settings[/b] (read-only requests)", classes="section-title")
-                yield FormRow("Start Unit ID", Input(str(s.start_unit), type="integer", id="start_unit"))
-                yield FormRow("End Unit ID", Input(str(s.end_unit), type="integer", id="end_unit"))
-                yield FormRow("Function", Select([(f"{int(fc):02d} {name}", int(fc)) for fc, (name, _) in READ_FUNCTIONS.items()],
-                                                 value=s.function, allow_blank=False, id="function"))
+                yield Static("[b]2. Scan[/b] (read-only requests, automatic)", classes="section-title")
+                with Horizontal(id="scan-buttons"):
+                    yield Button("▶ Start scan (Ctrl+R)", id="start", variant="success")
+                    yield Button("Stop (Ctrl+X)", id="stop", variant="error", disabled=True)
+                yield Checkbox("Auto: nothing answers -> try other baud rates + functions", s.auto_sweep,
+                               id="auto_sweep")
+                yield Static(f"Starts at the connection's baud rate + the function below, then "
+                             f"{', '.join(map(str, AUTO_BAUDRATES))} baud x "
+                             f"{', '.join(f'FC{f:02d}' for f in AUTO_FUNCTIONS)} (TCP: functions only). "
+                             "Stops at the first combination that finds a device.", classes="dim hint")
+                yield Checkbox("Limit Unit ID range (off = all IDs 1-247)", s.limit_range, id="limit_range")
+                yield FormRow("Start Unit ID", Input(str(s.start_unit), type="integer", id="start_unit",
+                                                     disabled=not s.limit_range))
+                yield FormRow("End Unit ID", Input(str(s.end_unit), type="integer", id="end_unit",
+                                                   disabled=not s.limit_range))
+                with Horizontal(id="scan-buttons2"):
+                    yield Button("Export CSV (Ctrl+E)", id="export")
+                    yield Button("Back (Esc)", id="back")
+                yield Static("[b]3. Advanced[/b] (defaults are fine for most devices)", classes="section-title")
+                yield FormRow("First function", Select(FUNCTION_OPTIONS, value=s.function, allow_blank=False,
+                                                       id="function"))
                 yield FormRow("Register addr", Input(str(s.address), type="integer", id="address"))
                 yield FormRow("Count", Input(str(s.count), type="integer", id="count"))
                 yield FormRow("Timeout (ms)", Input(f"{s.timeout * 1000:g}", type="number", id="timeout"))
@@ -122,13 +228,6 @@ class ScannerScreen(Screen[None]):
                                                   placeholder="blank = connected device"))
                 yield Static("Multiple hosts: 192.168.1.10, 192.168.1.20-30, 10.0.0.0/28 "
                              "(uses the MODBUS TCP port/timeouts)", classes="dim hint")
-                yield Static("[b]3. Scan[/b]", classes="section-title")
-                with Horizontal(id="scan-buttons"):
-                    yield Button("Start scan (Ctrl+R)", id="start", variant="success")
-                    yield Button("Stop (Ctrl+X)", id="stop", variant="error", disabled=True)
-                with Horizontal(id="scan-buttons2"):
-                    yield Button("Export CSV (Ctrl+E)", id="export")
-                    yield Button("Back (Esc)", id="back")
             with Vertical(id="scan-results"):
                 yield Static("", id="scan-target")
                 yield ProgressBar(total=1, show_eta=True, id="scan-progress")
@@ -146,9 +245,9 @@ class ScannerScreen(Screen[None]):
     def on_mount(self) -> None:
         self.sub_title = "Modbus device scanner"
         table = self.query_one("#scan-table", DataTable)
-        table.add_columns("Target", "Unit", "Status", "ms", "FC", "Tries", "Device info", "Details", "Error")
+        table.add_columns("Target", "Unit", "Status", "ms", "Baud", "FC", "Tries", "Device info", "Details", "Error")
         found = self.query_one("#found-table", DataTable)
-        found.add_columns("Unit", "Status", "ms", "Device info", "Target")
+        found.add_columns("Unit", "Status", "Baud/FC", "ms", "Device info", "Target")
         self.query_one("#all-pane").border_title = "All scanned IDs"
         self._update_found_title()
         self.mu_app.refresh_status()
@@ -158,7 +257,8 @@ class ScannerScreen(Screen[None]):
         if self.mu_app.scan_results:
             self._rebuild_table()
             self._show_summary(self.mu_app.scan_summary)
-        self.query_one("#start_unit", Input).focus()
+        cm = self.mu_app.connection
+        self.query_one("#start" if cm.connected and cm.modbus is not None else "#connect", Button).focus()
 
     def on_resize(self, event: events.Resize) -> None:
         self.set_class(event.size.width < NARROW, "narrow")
@@ -235,6 +335,11 @@ class ScannerScreen(Screen[None]):
         if event.input.id == "tcp_hosts":
             self._describe_target()
 
+    def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
+        if event.checkbox.id == "limit_range":
+            for wid in ("#start_unit", "#end_unit"):
+                self.query_one(wid, Input).disabled = not event.value
+
     def on_select_changed(self, event: Select.Changed) -> None:
         if event.select.id == "scan-mode":
             self._describe_connection()
@@ -254,6 +359,8 @@ class ScannerScreen(Screen[None]):
             delay=_ms(q("#delay", Input).value, "Delay", errors),
             read_device_id=q("#read_device_id", Checkbox).value,
             tcp_hosts=q("#tcp_hosts", Input).value.strip(),
+            limit_range=q("#limit_range", Checkbox).value,
+            auto_sweep=q("#auto_sweep", Checkbox).value,
         )
         if not errors:
             errors = settings.validate()
@@ -270,6 +377,7 @@ class ScannerScreen(Screen[None]):
             "" if r.unit < 0 else str(r.unit),
             Text(r.status.upper(), style=STATUS_STYLE.get(r.status, "")),
             "" if r.elapsed_ms is None else f"{r.elapsed_ms:.0f}",
+            str(r.baudrate or "-"),
             f"{r.function:02d}",
             str(r.attempts),
             r.device_info,
@@ -283,7 +391,7 @@ class ScannerScreen(Screen[None]):
         return r.unit >= 0 and (r.confirmed or r.status == "unverified")
 
     def _found_row(self, r: ScanResult) -> tuple:
-        return (str(r.unit), Text(r.status.upper(), style=STATUS_STYLE.get(r.status, "")),
+        return (str(r.unit), Text(r.status.upper(), style=STATUS_STYLE.get(r.status, "")), _combo(r),
                 "" if r.elapsed_ms is None else f"{r.elapsed_ms:.0f}", r.device_info, r.host or "-")
 
     def found_results(self) -> list[ScanResult]:
@@ -315,7 +423,10 @@ class ScannerScreen(Screen[None]):
         state = "STOPPED" if s.stopped else ("RUNNING" if self.scanner and s.duration_s == 0 else "DONE")
         text = Text()
         text.append(f"{state}  ", style="bold")
-        text.append(f"{s.done}/{s.total} IDs   ")
+        if s.step:
+            current = min(s.steps_done + (1 if state == "RUNNING" else 0), s.steps_total) or 1
+            text.append(f"step {current}/{s.steps_total}: {s.step}   ", style="bold cyan")
+        text.append(f"{s.done}/{s.total} requests   " if s.steps_total > 1 else f"{s.done}/{s.total} IDs   ")
         text.append(f"confirmed {s.confirmed}  ", style="bold green")
         text.append(f"unverified {s.unverified}  ", style="bold yellow")
         text.append(f"no response {s.no_response}  ", style="dim")
@@ -341,6 +452,10 @@ class ScannerScreen(Screen[None]):
 
     # ------------------------------------------------------------------ actions
     def action_start(self) -> None:
+        self._start()
+
+    def _start(self, custom: ScanStep | None = None) -> None:
+        """Start a scan: the automatic sweep, or (custom) exactly one baud rate / function."""
         if self.scanner is not None:
             self.notify("A scan is already running.", severity="warning")
             return
@@ -373,23 +488,48 @@ class ScannerScreen(Screen[None]):
         except (OSError, ValueError) as exc:
             self.mu_app.log_event(f"Could not save scan settings: {exc}", "warn")
 
-        best, worst = estimate_seconds(settings, len(units), max(len(hosts), 1))
+        scan_settings = settings
+        if custom is not None:  # one combination only, no sweep
+            from dataclasses import replace
+
+            scan_settings = replace(settings, function=custom.function, auto_sweep=False)
+            steps = [custom if framing == "rtu" and not hosts else ScanStep(None, custom.function)]
+        elif hosts:
+            steps = build_steps(settings, "tcp")
+        else:
+            steps = build_steps(settings, framing, cm.baudrate)
+        self._restore_baud = cm.baudrate if not hosts else None
+
+        best, worst = estimate_seconds(settings, len(units), max(len(hosts), 1), len(steps))
         self.mu_app.scan_results = []
         self.mu_app.scan_summary = None
         self._rebuild_table()
-        self._notes(f"Scanning {len(units)} Unit ID(s)" + (f" on {len(hosts)} host(s)" if hosts else "")
-                    + f" - worst case about {worst:.0f} s if nothing answers.")
-        self.scanner = DeviceScanner(settings, self._on_result, self._on_progress)
+        what = f"Scanning {len(units)} Unit ID(s) ({units.start}-{units.stop - 1})" \
+            + (f" on {len(hosts)} host(s)" if hosts else "")
+        if len(steps) > 1:
+            what += (f", up to {len(steps)} baud/function combinations until a device answers"
+                     f" (first: {steps[0].label() if steps[0].baudrate else ScanStep(cm.baudrate, steps[0].function).label()})")
+        elif custom is not None:
+            what += f" with {ScanStep(custom.baudrate, custom.function).label()}"
+        self._notes(f"{what} - worst case about {_duration(worst)} if nothing answers. Ctrl+X stops.")
+        self.scanner = DeviceScanner(scan_settings, self._on_result, self._on_progress)
+        self.scanner.on_step = self._on_step
         self._set_running(True)
         self.mu_app.log_event(
-            f"Scan started: IDs {settings.start_unit}-{settings.end_unit}, FC{settings.function:02d} "
-            f"@{settings.address} x{settings.count}, {settings.strategy}, timeout {settings.timeout * 1000:g} ms"
+            f"Scan started: IDs {units.start}-{units.stop - 1}, FC{settings.function:02d} "
+            f"@{settings.address} x{settings.count}, {settings.strategy}, timeout {settings.timeout * 1000:g} ms, "
+            f"{len(steps)} step(s): {', '.join(s.label() for s in steps[:6])}{' …' if len(steps) > 6 else ''}"
             + (f", hosts: {settings.tcp_hosts}" if hosts else ""))
-        self.run_worker(self._run(hosts), group="scan", exclusive=True)
+        self.run_worker(self._run(hosts, steps, custom is not None), group="scan", exclusive=True)
 
-    async def _run(self, hosts: list[str]) -> None:
+    def _on_step(self, s: ScanSummary) -> None:
+        self.mu_app.log_event(f"Scan step {s.steps_done + 1}/{s.steps_total}: {s.step}")
+        self._show_summary(s)
+
+    async def _run(self, hosts: list[str], steps: list[ScanStep], custom: bool = False) -> None:
         scanner = self.scanner
         assert scanner is not None
+        cm = self.mu_app.connection
         summary: ScanSummary | None = None
         try:
             if hosts:
@@ -397,28 +537,104 @@ class ScannerScreen(Screen[None]):
                 assert isinstance(tcp, TcpSettings)
                 summary = await scanner.scan_hosts(hosts, tcp)
             else:
-                client = self.mu_app.connection.modbus
+                client = cm.modbus
                 if client is None:
                     raise RuntimeError("connection closed before the scan started")
-                summary = await scanner.scan_client(client)
+                summary = await scanner.scan_client(client, steps=steps, set_baudrate=cm.set_baudrate)
         except Exception as exc:  # noqa: BLE001 - report anything unexpected, never crash the UI
             self._notes(f"Scan aborted: {escape(str(exc))}", "error")
             self.mu_app.log_event(f"Scan aborted: {exc}", "error")
         finally:
             self.scanner = None
             self._set_running(False)
-        if summary is not None:
-            self._show_summary(summary)
-            level = "warn" if summary.notes or summary.stopped else "ok"
-            lines = [f"{'Stopped' if summary.stopped else 'Finished'}: {summary.confirmed} confirmed, "
-                     f"{summary.unverified} unverified, {summary.no_response} no response, {summary.errors} errors."]
-            lines += [f"⚠ {n}" for n in summary.notes]
+        if summary is None:
+            await self._restore_baudrate()
+            return
+        self._show_summary(summary)
+        level = "warn" if summary.notes or summary.stopped else "ok"
+        lines = [f"{'Stopped' if summary.stopped else 'Finished'}: {summary.confirmed} confirmed, "
+                 f"{summary.unverified} unverified, {summary.no_response} no response, {summary.errors} errors."]
+        if summary.found_step:
+            lines.append(f"Devices found with {summary.found_step}"
+                         + (f" (after {len(summary.tried)} combinations)." if len(summary.tried) > 1 else "."))
+        elif len(summary.tried) > 1:
+            lines.append(f"Tried {len(summary.tried)} combinations: {', '.join(summary.tried)}.")
+        lines += [f"⚠ {n}" for n in summary.notes]
+        if summary.confirmed:
             lines.append("A confirmed Unit ID means something answered at that address - "
                          "not necessarily a separate physical device.")
-            self._notes("\n".join(escape(line) for line in lines), level)
-            self.mu_app.log_event(lines[0], "ok" if not summary.stopped else "warn")
-            for n in summary.notes:
-                self.mu_app.log_event(f"Scan note: {n}", "warn")
+        self._notes("\n".join(escape(line) for line in lines), level)
+        self.mu_app.log_event(lines[0], "ok" if not summary.stopped else "warn")
+        for n in summary.notes:
+            self.mu_app.log_event(f"Scan note: {n}", "warn")
+
+        found_baud = next((r.baudrate for r in self.mu_app.scan_results if r.confirmed and r.baudrate), None)
+        if summary.confirmed and found_baud and found_baud != self._restore_baud:
+            self._offer_save_baud(found_baud)
+            return
+        if not summary.confirmed:
+            await self._restore_baudrate()
+            if not summary.stopped and not self.mu_app.connection.connected and not hosts:
+                return
+            if not summary.stopped and (len(summary.tried) > 1 or custom or not self.read_form()[0].auto_sweep):
+                self._offer_custom(summary, hosts)
+
+    async def _restore_baudrate(self) -> None:
+        """Put the serial link back to the baud rate it had before the sweep."""
+        cm = self.mu_app.connection
+        baud, self._restore_baud = self._restore_baud, None
+        if baud is None or cm.baudrate is None or cm.baudrate == baud:
+            return
+        try:
+            await cm.set_baudrate(baud)
+            self.mu_app.log_event(f"Serial link back at {baud} baud")
+        except LinkError as exc:
+            self.mu_app.log_event(f"Could not restore {baud} baud: {exc}", "warn")
+        if self.is_attached:
+            self._describe_connection()
+
+    def _offer_save_baud(self, baud: int) -> None:
+        """The device answered at another baud rate: the link stays there; offer to save it."""
+        self._restore_baud = None
+        self._describe_connection()
+        saved = self.mu_app.settings.for_mode(CommunicationMode.MODBUS_RTU)
+        if not isinstance(saved, SerialSettings) or saved.baudrate == baud:
+            return
+        self.mu_app.log_event(f"Device answered at {baud} baud - the connection stays at {baud} baud", "ok")
+
+        def answer(yes: bool | None) -> None:
+            if not yes:
+                self.mu_app.log_event(f"Kept the saved baud rate {saved.baudrate} (live link stays at {baud})")
+                return
+            from dataclasses import replace
+
+            new = replace(saved, baudrate=baud)
+            try:
+                self.mu_app.save_mode_settings(CommunicationMode.MODBUS_RTU, new)
+            except (OSError, ValueError) as exc:
+                self.notify(f"Could not save: {exc}", severity="error")
+            self._describe_connection()
+
+        self.app.push_screen(ConfirmScreen(
+            f"The device answered at [b]{baud} baud[/b] (saved setting: {saved.baudrate}).\n\n"
+            f"The connection stays at {baud} baud for now, so you can change Unit IDs right away.\n"
+            f"Save {baud} baud as the MODBUS RTU default ({escape(new_summary(saved, baud))})?",
+            yes_label="Save"), answer)
+
+    def _offer_custom(self, summary: ScanSummary, hosts: list[str]) -> None:
+        cm = self.mu_app.connection
+        serial = not hosts and cm.baudrate is not None
+        tried = f"{len(summary.tried)} combination(s)" if summary.tried else "the scan"
+        message = (f"[b]Nothing answered[/b] on {tried}.\n"
+                   + ("Try a custom baud rate and/or function? (parity / stop bits stay as configured - "
+                      "change them with F2 if needed)" if serial else "Try another read function?"))
+
+        def answer(step: ScanStep | None) -> None:
+            if step is not None:
+                self._start(custom=step)
+
+        self.app.push_screen(CustomScanScreen(message, cm.baudrate if serial else None,
+                                              self.read_form()[0].function), answer)
 
     def _set_running(self, running: bool) -> None:
         self.query_one("#start", Button).disabled = running
@@ -433,6 +649,8 @@ class ScannerScreen(Screen[None]):
         if self.scanner is not None:
             self.scanner.stop()
             self.mu_app.log_event("Scan stopped (left the scanner page)", "warn")
+            if self._restore_baud is not None:
+                self.app.run_worker(self._restore_baudrate(), group="baud-restore")
         self.app.pop_screen()
 
     def action_export(self) -> None:

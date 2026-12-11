@@ -4,6 +4,32 @@ All notable changes to Modbus Utility are documented here.
 Dependency changes MUST be recorded in the "Dependencies" section of each release
 (see docs/DEPENDENCY_MANAGEMENT.md).
 
+## [0.9.0] - 2026-12-11 - Automatic scan (baud rate + function sweep)
+
+### Added
+- **Automatic sweep** (on by default, *Auto* checkbox): the scan starts at the connection's
+  baud rate (9600 by default) with FC03. If no device is confirmed, it automatically tries
+  every other combination: 9600 / 4800 / 19200 / 115200 baud x FC03 / FC04 / FC01 / FC02
+  (Modbus TCP: functions only). It stops at the first combination that finds a device.
+  Parity / data bits / stop bits are not changed.
+- Baud rates are switched on the open serial port (no reconnect). When devices answer at
+  another baud rate, the link stays there (so Change Unit ID works right away) and the app
+  asks whether to save that baud rate as the MODBUS RTU default. When nothing is found, the
+  original baud rate is restored.
+- When the whole sweep finds nothing, a dialog offers one more scan with a **custom baud
+  rate and function** (optional, Esc skips it).
+- Result tables and CSV export show the baud rate; the progress line shows the current
+  step (e.g. `step 3/16: 19200 baud, FC03`).
+
+### Changed
+- Scans cover **all Unit IDs (1-247) by default**. *Limit Unit ID range* (off by default)
+  enables the Start/End fields.
+- Scanner page: Start/Stop are now right under the connection section; function, register,
+  timeout, retries etc. moved to an *Advanced* section.
+
+### Dependencies
+- No changes.
+
 ## [0.8.0] - 2026-12-11 - Scanning and Unit ID change as main features
 
 ### Changed

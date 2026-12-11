@@ -111,15 +111,34 @@ so very fast replies at high baud rates can be cut off.
 
 ## Modbus device scanner (F3)
 
-The scanner checks a range of Unit IDs. It only sends **read** requests.
+The scanner finds devices automatically. It only sends **read** requests.
 Open it with the green **SCAN DEVICES** button on the main menu, **F3**, or the
 *Scan devices* button on a Modbus configuration page.
 
 **Page layout**
 1. **Connection**: pick MODBUS RTU or MODBUS TCP and press **Connect (F8)**. The
    saved settings of that mode are used; **Settings (F2)** opens them for editing.
-2. **Scan settings**.
-3. **Scan**: start / stop / export.
+2. **Scan**: Start / Stop, the *Auto* sweep switch, the optional Unit ID range, export.
+3. **Advanced**: first function, register, timeout, retries, strategy, TCP host list.
+
+**Automatic scan (default)**
+- All Unit IDs **1-247** are scanned. Tick *Limit Unit ID range* to scan only Start-End
+  (TCP allows 0-255 there).
+- Step 1 uses the connection's baud rate (9600 by default) and the *first function* (FC03).
+- If no device is confirmed, the scanner tries every other combination automatically:
+  FC03 at 9600, 4800, 19200, 115200 baud, then FC04, FC01 and FC02 at each baud rate
+  (16 steps at most). Modbus TCP has no baud rate, so it only tries the functions.
+  Parity, data bits and stop bits are never changed (set them with F2).
+- The sweep stops at the first step that confirms a device. Garbled (*unverified*) replies
+  don't stop it, because they usually mean a wrong baud rate.
+- Found at another baud rate: the live connection stays at that baud rate, so *Change Unit
+  ID* works right away, and the app asks whether to save it as the MODBUS RTU default.
+- Nothing found at all: the original baud rate is restored and a dialog offers one more
+  scan with a **custom baud rate and function** (e.g. 38400, 57600, 1200). Esc skips it.
+- Untick *Auto* to scan only with the current baud rate and function.
+- Worst case (nothing answers): 247 IDs x 16 steps x timeout x attempts. With the defaults
+  (500 ms, 1 retry) that is over an hour, so for a faster sweep use the *quick* strategy and
+  a 100-200 ms timeout, or limit the ID range. **Ctrl+X** stops at any time.
 
 Results are shown in two panes:
 - **All scanned IDs**: every ID with its status, including no-response.
@@ -136,8 +155,9 @@ Results are shown in two panes:
 
 | Field | Notes |
 |---|---|
-| Start / End Unit ID | RTU 1-247 (0 is broadcast, never scanned). TCP 0-255. |
-| Function, register address, count | The read sent to every ID. Pick a register that exists on your devices. An *exception* reply still proves the device is there. |
+| Auto | Sweep baud rates / functions until a device answers (see above). On by default. |
+| Limit Unit ID range, Start / End | Off = all IDs 1-247. On: RTU 1-247 (0 is broadcast, never scanned), TCP 0-255. |
+| First function, register address, count | The read sent to every ID (the sweep changes only the function). Pick a register that exists on your devices. An *exception* reply still proves the device is there. |
 | Timeout (ms) | Wait per request. RTU at 9600 baud: 100-300 ms. Gateways or slow devices: 500-1000 ms. |
 | Retries | Extra attempts for IDs with no reply or a garbled reply (*standard* / *thorough*). |
 | Strategy | **Quick**: 1 request per ID. **Standard**: retries. **Thorough**: retries plus a second request to confirm each hit. |

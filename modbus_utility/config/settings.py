@@ -154,6 +154,10 @@ class ScanSettings:
     delay: float = 0.02
     read_device_id: bool = False
     tcp_hosts: str = ""
+    #: False = scan every Unit ID (1-247); True = only start_unit..end_unit
+    limit_range: bool = False
+    #: nothing found -> automatically retry with the other baud rates / read functions
+    auto_sweep: bool = True
 
     def validate(self) -> list[str]:
         errors: list[str] = []
@@ -183,6 +187,8 @@ class ScanSettings:
             errors.append("read_device_id must be true/false")
         if not isinstance(self.tcp_hosts, str):
             errors.append("tcp_hosts must be text")
+        if not isinstance(self.limit_range, bool) or not isinstance(self.auto_sweep, bool):
+            errors.append("limit_range / auto_sweep must be true/false")
         return errors
 
 
