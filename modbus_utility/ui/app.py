@@ -15,6 +15,7 @@ from textual.binding import Binding
 from .. import APP_NAME, __version__
 from ..config.paths import DataPaths
 from ..config.connection_profiles import ConnectionProfileStore
+from ..config.device_profiles import DeviceProfileStore, examples_dir
 from ..config.settings import ConnectionSettings, SettingsStore
 from ..core.device_scanner import ScanResult, ScanSummary
 from ..core.connection_manager import ConnectionManager, ConnectionState, StateChange
@@ -22,7 +23,7 @@ from ..core.modes import CommunicationMode
 from ..core.transport import LinkError, TrafficRecord
 from .configuration import ConfigurationScreen
 from .main_menu import MainMenuScreen
-from .widgets import ConnectionStatus, Event, EventLog, HelpScreen, PlannedFeatureScreen, TrafficMonitor
+from .widgets import ConnectionStatus, Event, EventLog, HelpScreen, TrafficMonitor
 
 log = logging.getLogger("modbus_utility")
 
@@ -61,17 +62,21 @@ class ModbusUtilityApp(App[int]):
         Binding("f1", "help", "Help"),
         Binding("f2", "configure", "Config"),
         Binding("f3", "scan", "Scan"),
-        Binding("f4", "planned('raw', 'Raw Communication')", "Raw"),
+        Binding("f4", "raw", "Raw"),
         Binding("f5", "refresh", "Refresh"),
-        Binding("f6", "planned('profiles', 'Device Profiles')", "Devices"),
-        Binding("f7", "planned('builder', 'HEX Command Builder')", "Builder"),
+        Binding("f6", "profiles", "Profiles"),
+        Binding("f7", "builder", "Builder"),
+        Binding("f9", "unit_id", "Change ID"),
         Binding("f10", "disconnect", "Disconnect"),
         Binding("q", "quit", "Quit"),
         Binding("ctrl+q", "quit", "Quit", show=False, priority=True),
     ]
 
-    def __init__(self, data_paths: DataPaths | None = None) -> None:
+    def __init__(self, data_paths: DataPaths | None = None, simulate: bool = False) -> None:
         super().__init__()
+        self.simulate = simulate
+        if simulate:
+            self.sub_title = f"v{__version__}  ·  SIMULATION MODE"
         self.data_paths = (data_paths or DataPaths.default()).ensure()
         self.log_file = setup_logging(self.data_paths.logs_dir)
         self.store = SettingsStore(self.data_paths.settings_file)
@@ -80,10 +85,11 @@ class ModbusUtilityApp(App[int]):
             CommunicationMode.from_key(self.settings.last_mode) if self.settings.last_mode else None
         )
         self.events: list[Event] = []
-        self.connection = ConnectionManager()
+        self.connection = ConnectionManager(simulate=simulate)
         self.connection.add_state_listener(self._on_connection_state)
         self.connection.add_traffic_listener(self._on_traffic)
         self.profiles = ConnectionProfileStore(self.data_paths.connections_dir)
+        self.device_profiles = DeviceProfileStore(self.data_paths.profiles_dir, examples_dir())
         self.traffic: deque[TrafficRecord] = deque(maxlen=2000)
         self._pending_traffic: list[TrafficRecord] = []
         self.scan_results: list[ScanResult] = []
@@ -95,6 +101,9 @@ class ModbusUtilityApp(App[int]):
         self.push_screen(MainMenuScreen())
         log.info("%s %s started; data dir %s", APP_NAME, __version__, self.data_paths.root)
         self.log_event(f"{APP_NAME} v{__version__} ready. Data folder: {self.data_paths.root}", "ok")
+        if self.simulate:
+            self.log_event("SIMULATION MODE: all modes connect to virtual devices (Modbus units 1, 5, 17; "
+                           "raw modes echo). No real port or socket is opened.", "warn")
         for warning in self._load_warnings:
             self.log_event(f"Settings: {warning}", "warn")
 
@@ -139,11 +148,15 @@ class ModbusUtilityApp(App[int]):
             if self.connection.connected:
                 self.refresh_status()
             return
-        pending, self._pending_traffic = self._pending_traffic[-500:], []
+        everything, self._pending_traffic = self._pending_traffic, []
+        pending = everything[-500:]
         for screen in self.screen_stack:
             for monitor in screen.query(TrafficMonitor):
                 for record in pending:
                     monitor.add_record(record)
+            batch = getattr(screen, "traffic_batch", None)
+            if batch is not None:
+                batch(everything)  # the raw terminal needs every chunk (counters, packets)
         self.refresh_status()
 
     def refresh_status(self) -> None:
@@ -222,14 +235,45 @@ class ModbusUtilityApp(App[int]):
 
         if isinstance(self.screen, ScannerScreen):
             return
-        if not isinstance(self.screen, (MainMenuScreen, ConfigurationScreen)):
-            self.pop_screen()
+        self._leave_to_menu_level()
         self.push_screen(ScannerScreen())
 
-    def action_planned(self, feature: str, title: str) -> None:
-        if isinstance(self.screen, PlannedFeatureScreen):
+    def _leave_to_menu_level(self) -> None:
+        """Pop feature pages so a new one opens above the menu/configuration page."""
+        while len(self.screen_stack) > 2 and not isinstance(self.screen, (MainMenuScreen, ConfigurationScreen)):
             self.pop_screen()
-        self.push_screen(PlannedFeatureScreen(feature, title))
+
+    def action_unit_id(self, unit: int | None = None) -> None:
+        from .unit_id import UnitIdScreen
+
+        if isinstance(self.screen, UnitIdScreen):
+            return
+        self._leave_to_menu_level()
+        self.push_screen(UnitIdScreen(unit))
+
+    def action_profiles(self) -> None:
+        from .profile_manager import ProfileManagerScreen
+
+        if isinstance(self.screen, ProfileManagerScreen):
+            return
+        self._leave_to_menu_level()
+        self.push_screen(ProfileManagerScreen())
+
+    def action_builder(self) -> None:
+        from .command_builder import HexBuilderScreen
+
+        if isinstance(self.screen, HexBuilderScreen):
+            return
+        self._leave_to_menu_level()
+        self.push_screen(HexBuilderScreen())
+
+    def action_raw(self) -> None:
+        from .raw_terminal import RawTerminalScreen
+
+        if isinstance(self.screen, RawTerminalScreen):
+            return
+        self._leave_to_menu_level()
+        self.push_screen(RawTerminalScreen())
 
     def action_refresh(self) -> None:
         screen = self.screen
@@ -258,10 +302,11 @@ class ModbusUtilityApp(App[int]):
 def run_app(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="main.py", add_help=False)
     parser.add_argument("--data-dir", type=Path, help="use this folder for settings/profiles/logs")
+    parser.add_argument("--simulate", action="store_true", help="virtual devices instead of real ports")
     args, unknown = parser.parse_known_args(argv or [])
     if unknown:
         print(f"Unknown arguments: {' '.join(unknown)}  (see: main.py --help)")
         return 2
     paths = DataPaths(args.data_dir.expanduser()) if args.data_dir else None
-    result = ModbusUtilityApp(paths).run()
+    result = ModbusUtilityApp(paths, simulate=args.simulate).run()
     return result or 0

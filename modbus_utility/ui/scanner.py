@@ -76,6 +76,7 @@ class ScannerScreen(Screen[None]):
         Binding("ctrl+x", "stop", "Stop", priority=True),
         Binding("ctrl+e", "export", "Export", priority=True),
         Binding("ctrl+o", "toggle_only", "Only responding", show=False, priority=True),
+        Binding("ctrl+u", "change_id", "Change ID", priority=True),
     ]
 
     def __init__(self) -> None:
@@ -347,6 +348,22 @@ class ScannerScreen(Screen[None]):
             return
         self.mu_app.log_event(f"Scan results exported to {path}", "ok")
         self.notify(f"Saved {path}", timeout=8)
+
+    def action_change_id(self) -> None:
+        """Open the Unit ID manager for the highlighted result."""
+        from .unit_id import UnitIdScreen
+
+        if self.scanner is not None:
+            self.notify("Stop the scan first.", severity="warning")
+            return
+        table = self.query_one("#scan-table", DataTable)
+        visible = [r for r in self.mu_app.scan_results if self._visible(r)]
+        unit = None
+        if visible and 0 <= table.cursor_row < len(visible):
+            r = visible[table.cursor_row]
+            if r.unit >= 0:
+                unit = r.unit
+        self.app.push_screen(UnitIdScreen(unit))
 
     def action_toggle_only(self) -> None:
         box = self.query_one("#only", Checkbox)

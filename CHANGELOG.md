@@ -4,6 +4,124 @@ All notable changes to Modbus Utility are documented here.
 Dependency changes MUST be recorded in the "Dependencies" section of each release
 (see docs/DEPENDENCY_MANAGEMENT.md).
 
+## [0.7.0] - 2026-12-10 - Stage 7: Testing and documentation
+
+### Added
+- Documentation:
+  - New guides: [DEVICE_PROFILES.md](docs/DEVICE_PROFILES.md) (format reference),
+    [HEX_COMMAND_BUILDER.md](docs/HEX_COMMAND_BUILDER.md) (template language), and
+    [HARDWARE_TEST_PLAN.md](docs/HARDWARE_TEST_PLAN.md) (manual and hardware checklist).
+  - Updated: README, user guide, architecture, protocols, troubleshooting, installation.
+- The main menu lists the tools available for the highlighted mode, and shows when simulation mode is on.
+- Tests:
+  - Every page opens on 80×24 and 60×20 terminals.
+  - End-to-end simulator flows: scan → change ID with password, profile CRUD/import/export,
+    HEX builder send, raw terminal.
+  - Raw links over a pty serial cable and a TCP socket.
+  - Executor checks against pymodbus as an independent reference server.
+
+### Changed
+- The `--simulate` launcher option is documented in `--help`.
+
+### Dependencies
+- No changes.
+
+## [0.6.0] - 2026-12-10 - Stage 6: Raw communication
+
+### Added
+- Raw communication terminal (F4) for RAW RS485, RAW RS232 and RAW TCP. Modbus connections work too, with a note.
+- Transmit formats: HEX, ASCII, UTF-8 (escapes `\r \n \t \xHH`), decimal bytes, binary.
+  - Optional line ending (CR, LF, CR LF) and an optional appended checksum (any built-in algorithm).
+  - Live byte preview with precise input errors.
+  - Enter sends; Up/Down recalls the command history.
+- Receive views: HEX, ASCII, UTF-8, decimal, binary, UINT8/INT8, UINT16/INT16, UINT32/INT32, FLOAT32, FLOAT64.
+  - Byte order (AB/BA) and word order (normal/swapped) give ABCD, DCBA, BADC and CDAB layouts.
+  - Optional HEX alongside the decoded view.
+  - Incomplete trailing bytes are shown, not dropped.
+- Original bytes are always kept: switching views re-renders the whole history.
+- Received chunks are joined into packets by a configurable RX gap. The packet buffer size is configurable.
+- Timestamp on every packet; TX/RX byte and packet counters; clear log (Ctrl+L).
+- HEX ⇄ ASCII converter field.
+- Core modules `core/data_decoder.py` and `core/raw_session.py` (UI independent).
+
+### Removed
+- "Planned for a later stage" placeholder page: every menu key now opens its real page.
+
+### Dependencies
+- No changes.
+
+## [0.5.0] - 2026-12-10 - Stage 5: Device profiles and HEX command builder
+
+### Added
+- Device profile library (F6):
+  - Browse the user's profiles plus the shipped examples, with search by name, manufacturer or model.
+  - Details panel shows the profile but never the password value.
+  - New (Ctrl+N), edit (Ctrl+E/Enter), duplicate (Ctrl+D), delete with confirmation (Del).
+  - Import a `.txt` file (Ctrl+O): validated first, invalid files rejected with the reasons.
+  - Export (Ctrl+W): stored passwords are left out unless "include password" is ticked, with a warning.
+  - "Use for ID change" (Ctrl+U) opens the Unit ID manager with the profile selected.
+  - Shipped examples are read-only; editing one saves a copy to the user's folder.
+- Profile editor:
+  - Device info, protocol, default serial settings, default Unit ID, allowed new-ID range.
+  - Authentication method and full password encoding settings, with an optional stored password.
+  - Default checksum, timeout/retries, named parameters, and the command steps (JSON, with "add step" templates).
+  - Verification settings, power-cycle flag and notes.
+  - Test build (Ctrl+B) shows the exact packets without sending anything.
+- HEX command builder (F7):
+  - Live build of any template with a per-field breakdown, a CRC check hint, and password masking (reveal optional).
+  - Send over the current connection in any mode, after confirmation (Ctrl+R).
+  - Reply checks: any reply / none / HEX pattern, plus an optional CRC check.
+- `ConnectionManager.packet_client()`: send complete packets on raw links too.
+
+### Dependencies
+- No changes.
+
+## [0.4.0] - 2026-12-10 - Stage 4: Unit ID manager
+
+### Added
+- Unit ID manager page (F9, or Ctrl+U on a scanner row):
+  - Pick a discovered device or enter the current ID, enter the new ID, pick a device profile.
+  - Enter a password if the profile needs one. It is masked in the input, preview, traffic monitor and logs.
+  - Ctrl+B previews every packet as exact HEX. The Modbus TCP transaction ID is shown as `?? ??`.
+  - Ctrl+R first checks that the new ID is free (read-only probe), then asks for confirmation and sends.
+  - Duplicate IDs found by the last scan or by the probe are flagged before anything is sent.
+- ID change engine (`core/device_id_manager.py`):
+  - Builds the whole plan before sending. Runs steps in order and stops at the first failure.
+  - Step types: Modbus write (FC06/FC16), read with optional data check, vendor HEX packet
+    (complete frame, or a PDU framed as Modbus RTU/TCP), and delay.
+  - Per step: target unit (current / new / broadcast / fixed), timeout, retries, delay after.
+  - Reply checks per step: Modbus reply without exception, any reply, a HEX pattern with
+    wildcards, Modbus CRC check, or no reply.
+- Verification: success is reported only when the device answers the NEW ID with normal data.
+  - Optionally the register data must match (for example the new ID).
+  - A Modbus exception at the new ID is NOT treated as success.
+  - The old ID is checked as well, and the result says if it still answers.
+  - After a failed step, the new ID is probed so the user knows whether the change happened anyway.
+  - Profiles for devices that apply the ID after a restart report "unverified" and offer Verify (Ctrl+F).
+- HEX template engine (`core/command_builder.py`):
+  - Placeholders: `[CURRENT_ID]`, `[NEW_ID]`, `[PASSWORD]`, `[FUNCTION]`, `[REGISTER]`, profile parameters.
+  - Number formats: u8/u16/u32 (big, little, word-swapped), signed, ASCII digits, hex-ASCII, BCD.
+  - Quoted ASCII text with escapes.
+  - `[CRC16]` and `[CHECKSUM:algo]` with a `[CHECKSUM_START]` marker.
+  - Strict whitelist parser: templates and profiles can never run code.
+- Password encodings: HEX, ASCII, decimal number, decimal bytes, BCD. Options: fixed length
+  with padding (left/right), byte order, and transform (none / invert / XOR).
+- Checksums (`core/checksum.py`): CRC-16/MODBUS (LE/BE), CRC-16/CCITT-FALSE, CRC-16/XMODEM,
+  CRC-8, SUM8, LRC, XOR8, SUM16 (BE/LE). Verified against the standard check values.
+- Device profile model and validation (`config/device_profiles.py`): JSON in `.txt` files with
+  a format id and version. Three illustrative example profiles in `profiles/examples/`.
+- Simulation mode (`--simulate`, `core/simulator.py`):
+  - Virtual Modbus devices at units 1, 5 and 17, each with a different ID-change procedure
+    (register write; password unlock + save; vendor packet with embedded password).
+  - Raw modes connect to an echo device.
+- Traffic records carry masked byte ranges. Echoed password bytes in replies are masked too.
+
+### Changed
+- Unread received bytes are capped at 1 MB per link (oldest dropped).
+
+### Dependencies
+- No changes.
+
 ## [0.3.0] - 2026-12-10 - Stage 3: Modbus scanner
 
 ### Added

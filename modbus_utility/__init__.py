@@ -4,4 +4,4 @@ from __future__ import annotations
 
 APP_NAME = "Modbus Utility"
 APP_SLUG = "modbus-utility"
-__version__ = "0.3.0"
+__version__ = "0.7.0"

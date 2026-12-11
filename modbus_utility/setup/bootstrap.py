@@ -195,7 +195,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="main.py",
         description="Modbus Utility - checks its environment, then starts the terminal UI.",
-        epilog="Application options: --data-dir PATH  (folder for settings, logs and profiles)",
+        epilog="Application options: --data-dir PATH  (folder for settings, logs and profiles); "
+               "--simulate  (virtual devices instead of real ports - no hardware needed)",
     )
     g = p.add_mutually_exclusive_group()
     g.add_argument("--check", action="store_true", help="only report the environment status and exit")

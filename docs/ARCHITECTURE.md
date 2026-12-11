@@ -39,7 +39,11 @@ run.sh / run.bat ─► main.py ─► modbus_utility.setup.bootstrap ──(val
   ports are enumerated in a worker thread.
 * `ScannerScreen` - scan settings form, progress, results table, notes, CSV export.
 * `ConnectionProfilesScreen` (modal) - save/load/delete named connection settings.
-* `HelpScreen`, `ConfirmScreen` (modals), `PlannedFeatureScreen` (features of later stages).
+* `UnitIdScreen` (F9) - Unit ID change: form, preview, duplicate check, execution, result log.
+* `ProfileManagerScreen` (F6), `ProfileEditorScreen`, `PathPromptScreen`, `NamePromptScreen` - profile library.
+* `HexBuilderScreen` (F7) - template builder and sender.
+* `RawTerminalScreen` (F4) - raw TX/RX terminal with decoded views.
+* `HelpScreen`, `ConfirmScreen` (modals).
 
 ## Communication layer (Stage 2)
 
@@ -74,3 +78,43 @@ collisions, gateway behaviour). `scan_export.export_csv()` writes the results.
 (temp file + fsync + rename). Unknown keys are ignored; invalid values fall back
 to defaults per mode with warnings shown in the event log; unreadable files are
 backed up, never silently discarded.
+
+## Unit ID change (Stage 4)
+
+```
+DeviceProfile (config/device_profiles)  ──► build_plan() ──► IdChangePlan (all packets, masked previews)
+        templates ─► command_builder.build()                       │
+                                                                    ▼
+UnitIdScreen ──► probe_unit() (duplicate check) ──► IdChangeExecutor.run() ──► ModbusClient.transact()/exchange()
+                                                         │ steps in order, stop on failure
+                                                         └─► verify(): read NEW id, compare data, check OLD id
+```
+
+* `command_builder` - whitelist template parser (HEX, quoted text, placeholders,
+  number formats, checksums), `PasswordSpec` encoding, response patterns. Each
+  `BuiltCommand` keeps segment boundaries, so password bytes can be masked.
+* `ModbusClient.transact(..., masked=...)` / `exchange()` pass the masked ranges
+  to `Link.write()`. The link sets `TrafficRecord.masked`, and while a secret is
+  being sent it masks the same bytes when they are echoed in received data.
+* `device_id_manager` builds everything before sending (`PlanError` lists every
+  problem), runs the steps, and reports `IdChangeOutcome` states:
+  verified / verify-failed / unverified / step-failed / stopped.
+
+## Profiles, builder, raw terminal (Stages 5-6)
+
+* `config/device_profiles` - dataclasses, `profile_from_dict()` validation
+  (errors and warnings), `DeviceProfileStore` (user folder plus read-only
+  `profiles/examples`, atomic writes, import/export, duplicate).
+* `ConnectionManager.packet_client()` - a `ModbusClient` usable on raw links too
+  (replies end at an inter-byte gap), used by the HEX builder.
+* `core/data_decoder` - TX encoders and RX views (byte/word order). Pure functions.
+* `core/raw_session` - joins RX chunks into packets by gap, counters, history.
+  The app passes every traffic chunk to a screen's `traffic_batch()`.
+
+## Simulation (Stage 7)
+
+`core/simulator.SimulatedLink` is a `Link` whose "device" runs in-process:
+`SimBus` emulates Modbus RTU/TCP units 1, 5 and 17 (FC01-06, 16, 43 and vendor
+FC41h), and `echo` serves the raw modes. `ConnectionManager(simulate=True)`
+(the `--simulate` flag) creates these links instead of serial ports and sockets.
+Everything above the link is the production code path.

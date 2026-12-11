@@ -26,7 +26,7 @@ if textual is not None:
     from modbus_utility.ui.app import ModbusUtilityApp
     from modbus_utility.ui.configuration import ConfigurationScreen
     from modbus_utility.ui.main_menu import MainMenuScreen
-    from modbus_utility.ui.widgets import EventLog, HelpScreen, PlannedFeatureScreen
+    from modbus_utility.ui.widgets import EventLog, HelpScreen
 
 FAKE_PORTS = [
     SerialPortInfo("/dev/ttyUSB0", "USB-RS485 adapter", "USB VID:PID=0403:6001"),
@@ -140,10 +140,12 @@ class TuiTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsInstance(app.screen, ScannerScreen)
             await pilot.press("escape")
             await pilot.pause()
-            for key in ("f4", "f6", "f7"):
+            pages = {"f4": "RawTerminalScreen", "f6": "ProfileManagerScreen", "f7": "HexBuilderScreen",
+                     "f9": "UnitIdScreen"}
+            for key, page in pages.items():
                 await pilot.press(key)
                 await pilot.pause()
-                self.assertIsInstance(app.screen, PlannedFeatureScreen, key)
+                self.assertEqual(type(app.screen).__name__, page, key)
                 await pilot.press("escape")
                 await pilot.pause()
                 self.assertIsInstance(app.screen, MainMenuScreen)
@@ -157,6 +159,22 @@ class TuiTests(unittest.IsolatedAsyncioTestCase):
         async with app.run_test(size=(60, 30)) as pilot:
             await pilot.pause()
             self.assertTrue(app.screen.has_class("narrow"))
+
+    async def test_every_page_opens_on_small_terminals(self) -> None:
+        """80x24 (classic terminal / SSH) and 60x20: every page must open and close without errors."""
+        for size in ((80, 24), (60, 20)):
+            app = ModbusUtilityApp(self.paths)
+            async with app.run_test(size=size) as pilot:
+                for key in ("f2", "f3", "f4", "f6", "f7", "f9", "f1"):
+                    await pilot.press(key)
+                    await pilot.pause()
+                    self.assertNotEqual(type(app.screen).__name__, "MainMenuScreen", (size, key))
+                    await pilot.press("escape")
+                    await pilot.pause()
+                    while len(app.screen_stack) > 2:
+                        app.pop_screen()
+                        await pilot.pause()
+                self.assertIsInstance(app.screen, MainMenuScreen)
 
     async def test_corrupt_settings_reported_in_event_log(self) -> None:
         self.paths.ensure().settings_file.write_text("garbage")
@@ -404,6 +422,301 @@ class ScannerUiTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(app.scan_summary.total, 4)
                 self.assertEqual(app.scan_summary.confirmed, 2)
                 self.assertFalse(app.connection.connected, "multi-host scans use their own connections")
+
+
+@unittest.skipIf(textual is None, "textual not installed - run inside .venv")
+class SimulationUiTests(unittest.IsolatedAsyncioTestCase):
+    """Stage 4-6 pages driven end to end against the built-in simulator (--simulate)."""
+
+    def setUp(self) -> None:
+        from modbus_utility.core.simulator import reset_simulation
+
+        reset_simulation()
+        self.addCleanup(reset_simulation)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.paths = DataPaths(Path(self.tmp.name))
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    async def _wait(self, pilot, predicate, tries: int = 100) -> None:
+        for _ in range(tries):
+            if predicate():
+                return
+            await pilot.pause(0.05)
+
+    async def _connect(self, app, mode) -> None:
+        self.assertTrue(await app.connect_mode(mode, app.settings.for_mode(mode)))
+
+    async def test_scan_then_change_id_with_password(self) -> None:
+        from textual.widgets import RichLog
+
+        from modbus_utility.ui.scanner import ScannerScreen
+        from modbus_utility.ui.unit_id import UnitIdScreen
+        from modbus_utility.ui.widgets import ConfirmScreen
+
+        app = ModbusUtilityApp(self.paths, simulate=True)
+        async with app.run_test(size=(140, 45)) as pilot:
+            await self._connect(app, CommunicationMode.MODBUS_RTU)
+            self.assertIn("SIMULATED", app.connection.link.description)
+            await pilot.press("f3")
+            await pilot.pause()
+            scanner = app.screen
+            self.assertIsInstance(scanner, ScannerScreen)
+            scanner.query_one("#end_unit", Input).value = "20"
+            scanner.query_one("#timeout", Input).value = "50"
+            await pilot.press("ctrl+r")
+            await self._wait(pilot, lambda: scanner.scanner is None and app.scan_summary is not None
+                             and app.scan_summary.done == 20)
+            self.assertEqual(sorted(r.unit for r in app.scan_results if r.confirmed), [1, 5, 17])
+            await pilot.press("ctrl+o")  # only responding rows: 1, 5, 17
+            await pilot.pause()
+            scanner.query_one("#scan-table").move_cursor(row=1)
+            await pilot.press("ctrl+u")
+            await pilot.pause()
+            screen = app.screen
+            self.assertIsInstance(screen, UnitIdScreen)
+            self.assertEqual(screen.query_one("#current_id", Input).value, "5")
+            screen.query_one("#profile", Select).value = "Example - Password unlock then save"
+            await pilot.pause()
+            screen.query_one("#new_id", Input).value = "17"
+            screen.query_one("#password", Input).value = "1234"
+            await pilot.press("ctrl+b")
+            await pilot.pause()
+            preview = str(screen.query_one("#uid-preview").render())
+            self.assertIn("DUPLICATE", preview)  # 17 was found by the scan
+            self.assertIn("** **", preview)
+            self.assertNotIn("12 34", preview)
+            # duplicate: cancel at the confirmation
+            await pilot.press("ctrl+r")
+            await self._wait(pilot, lambda: isinstance(app.screen, ConfirmScreen))
+            self.assertIn("ALREADY ANSWERS", str(app.screen.query_one("Static").render()))
+            await pilot.press("n")
+            await self._wait(pilot, lambda: not screen.busy)
+            log = "\n".join(str(line.text) for line in screen.query_one("#uid-log", RichLog).lines)
+            self.assertIn("nothing was sent", log)
+            # now a free ID, confirm
+            screen.query_one("#new_id", Input).value = "77"
+            await pilot.press("ctrl+r")
+            await self._wait(pilot, lambda: isinstance(app.screen, ConfirmScreen))
+            await pilot.press("y")
+            await self._wait(pilot, lambda: not screen.busy and screen.executor is None, tries=200)
+            log = "\n".join(str(line.text) for line in screen.query_one("#uid-log", RichLog).lines)
+            self.assertIn("VERIFIED", log)
+            self.assertEqual(screen.query_one("#current_id", Input).value, "77")
+            text = app.log_file.read_text()
+            self.assertIn("5 -> 77: verified", text)
+            self.assertNotIn("12 34", text)  # password never logged
+            self.assertNotIn("1234", text)
+            for record in app.traffic:
+                self.assertNotIn("12 34", record.hex())
+
+    async def test_unit_id_requires_connection(self) -> None:
+        app = ModbusUtilityApp(self.paths, simulate=True)
+        async with app.run_test(size=(140, 45)) as pilot:
+            await pilot.press("f9")
+            await pilot.pause()
+            app.screen.query_one("#new_id", Input).value = "3"
+            await pilot.press("ctrl+b")
+            await pilot.pause()
+            self.assertIn("not connected", str(app.screen.query_one("#uid-preview").render()))
+
+    async def test_profile_library_crud_import_export(self) -> None:
+        from textual.widgets import DataTable, TextArea
+
+        from modbus_utility.ui.profile_manager import (
+            NamePromptScreen,
+            PathPromptScreen,
+            ProfileEditorScreen,
+            ProfileManagerScreen,
+        )
+        from modbus_utility.ui.widgets import ConfirmScreen
+
+        export_dir = Path(self.tmp.name) / "share"
+        export_dir.mkdir()
+        app = ModbusUtilityApp(self.paths, simulate=True)
+        async with app.run_test(size=(150, 50)) as pilot:
+            await pilot.press("f6")
+            await pilot.pause()
+            lib = app.screen
+            self.assertIsInstance(lib, ProfileManagerScreen)
+            table = lib.query_one("#pm-table", DataTable)
+            self.assertEqual(table.row_count, 3)  # shipped examples
+            # search
+            lib.query_one("#search", Input).value = "vendor"
+            await pilot.pause()
+            self.assertEqual(table.row_count, 1)
+            lib.query_one("#search", Input).value = ""
+            await pilot.pause()
+            # new profile with a password, via the editor
+            await pilot.press("ctrl+n")
+            await pilot.pause()
+            ed = app.screen
+            self.assertIsInstance(ed, ProfileEditorScreen)
+            ed.query_one("#name", Input).value = "Plant meter"
+            ed.query_one("#manufacturer", Input).value = "ACME"
+            ed.query_one("#auth", Select).value = "register_sequence"
+            ed.query_one("#pw_encoding", Select).value = "hex"
+            ed.query_one("#pw_length", Input).value = "2"
+            ed.query_one("#pw_value", Input).value = "BEEF"
+            ed.query_one("#procedure", TextArea).text = "[{]"
+            await pilot.press("ctrl+s")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, ProfileEditorScreen)  # invalid JSON -> not saved
+            self.assertIn("invalid JSON", str(ed.query_one("#pe-message").render()))
+            ed.query_one("#procedure", TextArea).text = (
+                '[{"type": "modbus_write", "register": 10, "values": "[PASSWORD]"},'
+                ' {"type": "modbus_write", "register": 11, "values": "[NEW_ID:u16]"}]')
+            await pilot.press("ctrl+b")
+            await pilot.pause()
+            message = str(ed.query_one("#pe-message").render())
+            self.assertIn("valid", message)
+            self.assertNotIn("BE EF", message)
+            await pilot.press("ctrl+s")
+            await pilot.pause()
+            self.assertIs(app.screen, lib)
+            self.assertEqual(table.row_count, 4)
+            saved = self.paths.profiles_dir / "Plant_meter.txt"
+            self.assertIn("BEEF", saved.read_text())
+            # export without password (default), then with
+            lib.query_one("#search", Input).value = "plant"
+            await pilot.pause()
+            await pilot.press("ctrl+w")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, PathPromptScreen)
+            app.screen.query_one("#path", Input).value = str(export_dir)
+            await pilot.press("enter")
+            await pilot.pause()
+            exported = export_dir / "Plant_meter.txt"
+            self.assertTrue(exported.exists())
+            self.assertNotIn("BEEF", exported.read_text())
+            # duplicate
+            await pilot.press("ctrl+d")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, NamePromptScreen)
+            app.screen.query_one("#name", Input).value = "Plant meter 2"
+            await pilot.press("enter")
+            await pilot.pause()
+            self.assertTrue((self.paths.profiles_dir / "Plant_meter_2.txt").exists())
+            # delete the original (confirm), then import the exported copy back
+            lib.query_one("#search", Input).value = "plant meter"
+            await pilot.pause()
+            table.move_cursor(row=0)
+            table.focus()
+            await pilot.press("delete")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, ConfirmScreen)
+            await pilot.press("y")
+            await pilot.pause()
+            self.assertFalse(saved.exists())
+            await pilot.press("ctrl+o")
+            await pilot.pause()
+            app.screen.query_one("#path", Input).value = str(exported)
+            await pilot.press("enter")
+            await pilot.pause()
+            self.assertTrue(saved.exists())
+            self.assertIn("Imported", str(lib.query_one("#pm-message").render()))
+            # an invalid file is rejected with reasons
+            bad = export_dir / "bad.txt"
+            bad.write_text('{"format": "modbus-utility/device-profile", "version": 1, "name": "x", "procedure": 5}')
+            await pilot.press("ctrl+o")
+            await pilot.pause()
+            app.screen.query_one("#path", Input).value = str(bad)
+            await pilot.press("enter")
+            await pilot.pause()
+            self.assertIn("rejected", str(lib.query_one("#pm-message").render()))
+            # examples cannot be deleted
+            lib.query_one("#search", Input).value = "example"
+            await pilot.pause()
+            table.focus()
+            await pilot.press("delete")
+            await pilot.pause()
+            self.assertIs(app.screen, lib)
+
+    async def test_hex_builder_build_and_send(self) -> None:
+        from textual.widgets import RichLog
+
+        from modbus_utility.ui.command_builder import HexBuilderScreen
+        from modbus_utility.ui.widgets import ConfirmScreen
+
+        app = ModbusUtilityApp(self.paths, simulate=True)
+        async with app.run_test(size=(150, 50)) as pilot:
+            await pilot.press("f7")
+            await pilot.pause()
+            hb = app.screen
+            self.assertIsInstance(hb, HexBuilderScreen)
+            self.assertIn("01 06 00 00 00 02 08 0B", str(hb.query_one("#hb-packet").render()))
+            hb.query_one("#template", Input).value = "[CURRENT_ID] 41 [PASSWORD] [NEW_ID] [CRC16]"
+            hb.query_one("#password", Input).value = "1234"
+            hb.query_one("#current_id", Input).value = "17"
+            hb.query_one("#new_id", Input).value = "30"
+            await pilot.pause()
+            packet = str(hb.query_one("#hb-packet").render())
+            self.assertIn("11 41 ** ** ** ** 1E", packet)
+            hb.query_one("#template", Input).value = "[bad"
+            await pilot.pause()
+            self.assertIn("✖", str(hb.query_one("#hb-packet").render()))
+            await pilot.press("ctrl+r")  # not built, not connected: nothing happens
+            await pilot.pause()
+            self.assertIs(app.screen, hb)
+            await self._connect(app, CommunicationMode.MODBUS_RTU)
+            hb.query_one("#template", Input).value = "[CURRENT_ID] 41 [PASSWORD] [NEW_ID] [CRC16]"
+            hb.query_one("#expect", Select).value = "pattern"
+            hb.query_one("#pattern", Input).value = "11 41 00 1E ..."
+            await pilot.pause()
+            await pilot.press("ctrl+r")
+            await self._wait(pilot, lambda: isinstance(app.screen, ConfirmScreen))
+            await pilot.press("y")
+            await self._wait(pilot, lambda: not hb.sending)
+            log = "\n".join(str(line.text) for line in hb.query_one("#hb-log", RichLog).lines)
+            self.assertIn("TX 11 41 ** ** ** **", log)
+            self.assertIn("✔ matches", log)
+            self.assertNotIn("31 32 33 34", log)
+
+    async def test_raw_terminal_send_receive_views(self) -> None:
+        from textual.widgets import RichLog
+
+        from modbus_utility.ui.raw_terminal import RawTerminalScreen
+
+        app = ModbusUtilityApp(self.paths, simulate=True)
+        async with app.run_test(size=(150, 45)) as pilot:
+            await self._connect(app, CommunicationMode.RAW_TCP)
+            await pilot.press("f4")
+            await pilot.pause()
+            rt = app.screen
+            self.assertIsInstance(rt, RawTerminalScreen)
+            log = rt.query_one("#rt-view", RichLog)
+
+            def lines() -> str:
+                return "\n".join(str(line.text) for line in log.lines)
+
+            rt.query_one("#tx", Input).value = "zz"
+            await pilot.pause()
+            self.assertIn("✖", str(rt.query_one("#tx-preview").render()))
+            rt.query_one("#tx", Input).value = "3F C0 00 00"
+            await pilot.press("enter")
+            await self._wait(pilot, lambda: "RX [   4] 3F C0 00 00" in lines())
+            self.assertIn("TX [   4] 3F C0 00 00", lines())
+            rt.query_one("#view", Select).value = "float32"
+            await self._wait(pilot, lambda: "RX [   4] 1.5" in lines())
+            self.assertIn("RX [   4] 1.5", lines())
+            rt.query_one("#tx_format", Select).value = "ascii"
+            rt.query_one("#line_end", Select).value = "crlf"
+            rt.query_one("#tx_checksum", Select).value = "sum8"
+            rt.query_one("#tx", Input).value = "AT"
+            await pilot.pause()
+            self.assertIn("41 54 0D 0A AC", str(rt.query_one("#tx-preview").render()))
+            await pilot.press("enter")
+            rt.query_one("#view", Select).value = "ascii"
+            await self._wait(pilot, lambda: "RX [   5] AT\\r\\n\\xAC" in lines())
+            self.assertIn("RX [   5] AT\\r\\n\\xAC", lines())
+            self.assertIn("RX 9 B / 2 pkt", str(rt.query_one("#rt-counters").render()))
+            await pilot.press("up")
+            self.assertEqual(rt.query_one("#tx", Input).value, "AT")
+            await pilot.press("ctrl+l")
+            await pilot.pause()
+            self.assertEqual(lines(), "")
+            self.assertIn("RX 0 B", str(rt.query_one("#rt-counters").render()))
 
 
 if __name__ == "__main__":

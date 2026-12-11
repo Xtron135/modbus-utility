@@ -90,7 +90,15 @@ class MainMenuScreen(Screen[None]):
         details.append("Saved configuration: ", style="dim")
         details.append(f"{settings.summary() if settings else 'none yet (defaults)'}\n\n")
         details.append("Enter / F2", style="bold cyan")
-        details.append(" configure this mode")
+        details.append(" configure and connect (F8)\n\nTools for this mode:\n")
+        tools = ([("F3", "scan Unit IDs"), ("F9", "change a Unit ID"), ("F7", "HEX command builder")]
+                 if mode.is_modbus else [("F4", "raw terminal"), ("F7", "HEX command builder")])
+        tools.append(("F6", "device profiles"))
+        for key, label in tools:
+            details.append(f"  {key}", style="bold cyan")
+            details.append(f"  {label}\n")
+        if app.simulate:
+            details.append("\nSIMULATION MODE: connections go to virtual devices.", style="bold yellow")
         self.query_one("#mode-details", Static).update(details)
         app.refresh_status()
 

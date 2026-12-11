@@ -43,7 +43,12 @@ class AlreadyConnectedError(LinkError):
     pass
 
 
-def create_link(mode: CommunicationMode, settings: ConnectionSettings) -> Link:
+def create_link(mode: CommunicationMode, settings: ConnectionSettings, simulate: bool = False) -> Link:
+    if simulate:
+        from .simulator import SimulatedLink
+
+        kind = {CommunicationMode.MODBUS_RTU: "rtu", CommunicationMode.MODBUS_TCP: "tcp"}.get(mode, "echo")
+        return SimulatedLink(kind, settings.summary())
     if mode.is_serial:
         if not isinstance(settings, SerialSettings):
             raise TypeError("serial mode needs SerialSettings")
@@ -54,12 +59,14 @@ def create_link(mode: CommunicationMode, settings: ConnectionSettings) -> Link:
 
 
 class ConnectionManager:
-    def __init__(self) -> None:
+    def __init__(self, simulate: bool = False) -> None:
+        self.simulate = simulate
         self.state = ConnectionState.DISCONNECTED
         self.mode: CommunicationMode | None = None
         self.settings: ConnectionSettings | None = None
         self.link: Link | None = None
         self.modbus: ModbusClient | None = None
+        self._packet_client: ModbusClient | None = None
         self.last_error = ""
         self._state_listeners: list[StateListener] = []
         self._traffic_listeners: list[TrafficListener] = []
@@ -90,6 +97,24 @@ class ConnectionManager:
     def busy(self) -> bool:
         return self.state in (ConnectionState.CONNECTING, ConnectionState.DISCONNECTING)
 
+    def packet_client(self) -> ModbusClient | None:
+        """Client for sending complete packets on ANY open link (HEX builder, raw sends).
+
+        Modbus modes reuse the Modbus client (shared lock); raw modes get a client
+        whose replies end at an inter-byte gap (serial) or a gap/MBAP length (TCP).
+        """
+        if self.link is None or not self.connected or self.mode is None or self.settings is None:
+            return None
+        if self.modbus is not None:
+            return self.modbus
+        if self._packet_client is None or self._packet_client.link is not self.link:
+            if isinstance(self.settings, SerialSettings):
+                self._packet_client = ModbusClient(self.link, "rtu", self.settings.read_timeout,
+                                                   self.settings.baudrate)
+            else:
+                self._packet_client = ModbusClient(self.link, "tcp", self.settings.receive_timeout)
+        return self._packet_client
+
     def describe(self) -> str:
         if self.link is None or self.mode is None:
             return ""
@@ -105,7 +130,7 @@ class ConnectionManager:
         if errors:
             raise LinkError("invalid settings: " + "; ".join(errors))
         self.mode, self.settings = mode, settings
-        link = create_link(mode, settings)
+        link = create_link(mode, settings, self.simulate)
         for cb in self._traffic_listeners:
             link.add_traffic_listener(cb)
         link.add_lost_listener(self._on_lost)
@@ -133,7 +158,7 @@ class ConnectionManager:
         notes = list(getattr(link, "notes", []))
         if isinstance(link, TcpLink) and link.peer:
             notes.append(f"connected to {link.peer}")
-        if mode.is_serial:
+        if mode.is_serial and not self.simulate:
             notes.append("serial port opened - a Modbus/RS485 device is only confirmed by a reply")
         self._set_state(ConnectionState.CONNECTED, f"{mode.title}: {link.description}")
         return notes

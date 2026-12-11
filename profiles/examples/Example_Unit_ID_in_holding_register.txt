@@ -1,0 +1,68 @@
+{
+  "format": "modbus-utility/device-profile",
+  "version": 1,
+  "name": "Example - Unit ID in holding register",
+  "manufacturer": "Example",
+  "model": "Generic register device",
+  "description": "Illustrative profile: the Unit ID is stored in one holding register and written with FC06. Matches the built-in simulator (start with --simulate). ",
+  "protocol": "any",
+  "serial": {
+    "baudrate": 9600,
+    "bytesize": 8,
+    "parity": "N",
+    "stopbits": 1.0
+  },
+  "default_unit": 1,
+  "new_id_min": 1,
+  "new_id_max": 247,
+  "auth": {
+    "method": "none",
+    "password_required": false,
+    "password": {
+      "encoding": "ascii",
+      "length": 0,
+      "pad_byte": 0,
+      "pad_side": "right",
+      "byte_order": "big",
+      "transform": "none",
+      "xor_key": 0,
+      "value": ""
+    }
+  },
+  "checksum": "crc16_modbus",
+  "parameters": {},
+  "procedure": [
+    {
+      "type": "modbus_write",
+      "name": "Write new Unit ID",
+      "target": "current",
+      "function": 6,
+      "register": 256,
+      "count": 1,
+      "values": "[NEW_ID:u16]",
+      "template": "",
+      "frame": "none",
+      "expect": "auto",
+      "pattern": "",
+      "check_crc": false,
+      "timeout_ms": 0,
+      "retries": -1,
+      "delay_ms": 0
+    }
+  ],
+  "verify": {
+    "enabled": true,
+    "function": 3,
+    "register": 256,
+    "count": 1,
+    "delay_ms": 300,
+    "attempts": 3,
+    "expect_values": "[NEW_ID:u16]",
+    "check_old_id": true
+  },
+  "requires_power_cycle": false,
+  "timeout_ms": 1000,
+  "retries": 0,
+  "notes": "Many meters keep the Unit ID in a holding register, but the address differs per model (check the manual: register numbers like 40257 usually mean address 256). Some devices need a 'save' command or a restart before the new ID is active.",
+  "example": true
+}
