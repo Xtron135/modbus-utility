@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import os
 import threading
-
+from dataclasses import replace
 
 from ..config.settings import SerialSettings
 from .transport import PORT_REGISTRY, Link, LinkError, PortBusyError
@@ -27,7 +27,7 @@ _BUSY_HINTS = ("busy", "access is denied", "could not exclusively lock", "permis
 class SerialLink(Link):
     def __init__(self, settings: SerialSettings) -> None:
         super().__init__()
-        self.settings = settings
+        self.settings = replace(settings)  # own copy: the scanner may change the baud rate
         self._serial = None  # serial.Serial
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
@@ -95,6 +95,24 @@ class SerialLink(Link):
                 self.notes.append("RS485 direction: driver has no RS485 mode, toggling RTS in software "
                                   "(timing depends on the OS)")
         return ser
+
+    async def _set_baudrate_impl(self, baudrate: int) -> None:
+        if not 50 <= baudrate <= 4_000_000:
+            raise LinkError(f"invalid baud rate {baudrate}")
+        await asyncio.get_running_loop().run_in_executor(None, self._set_baud_blocking, baudrate)
+        self.settings.baudrate = baudrate
+
+    def _set_baud_blocking(self, baudrate: int) -> None:
+        import serial
+
+        ser = self._serial
+        if ser is None:
+            raise LinkError("port not open")
+        with self._write_lock:
+            try:
+                ser.baudrate = baudrate  # pyserial reconfigures the open port
+            except (serial.SerialException, OSError, ValueError) as exc:
+                raise LinkError(f"cannot set {baudrate} baud: {exc}") from exc
 
     def _reader(self) -> None:
         ser = self._serial

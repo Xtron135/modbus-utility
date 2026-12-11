@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .device_scanner import ScanResult, ScanSummary
 
-COLUMNS = ["target", "unit_id", "status", "confirmed", "response_ms", "function", "attempts",
+COLUMNS = ["target", "unit_id", "status", "confirmed", "response_ms", "function", "baud_rate", "attempts",
            "device_info", "details", "error", "request_hex", "response_hex"]
 
 
@@ -23,11 +23,14 @@ def export_csv(results: list[ScanResult], summary: ScanSummary, directory: Path,
         w.writerow([f"# confirmed={summary.confirmed} unverified={summary.unverified} "
                     f"no_response={summary.no_response} errors={summary.errors} "
                     f"stopped={summary.stopped} duration_s={summary.duration_s:.1f}"])
+        if summary.tried:
+            w.writerow([f"# combinations tried: {'; '.join(summary.tried)}"
+                        + (f" - devices found with {'; '.join(summary.found_steps)}" if summary.found_steps else "")])
         for note in summary.notes:
             w.writerow([f"# note: {note}"])
         w.writerow(COLUMNS)
         for r in results:
             w.writerow([r.host, "" if r.unit < 0 else r.unit, r.status, "yes" if r.confirmed else "no",
-                        "" if r.elapsed_ms is None else f"{r.elapsed_ms:.1f}", r.function, r.attempts,
+                        "" if r.elapsed_ms is None else f"{r.elapsed_ms:.1f}", r.function, r.baudrate or "", r.attempts,
                         r.device_info, r.details, r.error, r.request.hex(" ").upper(), r.response.hex(" ").upper()])
     return path

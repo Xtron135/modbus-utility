@@ -27,10 +27,10 @@ from __future__ import annotations
 
 import asyncio
 import struct
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .checksum import check_crc16_modbus, crc16_modbus_bytes
-from .transport import Link
+from .transport import Link, LinkError
 
 SIM_LATENCY = 0.008  # seconds between request and reply
 REGISTER_COUNT = 1024
@@ -46,6 +46,10 @@ class SimDevice:
     pending_id: int | None = None
     password: int = 0x1234
     vendor_password: bytes = b"1234"
+    #: RTU only: the device only understands requests sent at this baud rate
+    baudrate: int = 9600
+    #: functions the device ignores completely (no reply, not even an exception)
+    silent_functions: frozenset[int] = frozenset()
 
     def __post_init__(self) -> None:
         for addr in range(REGISTER_COUNT):
@@ -72,11 +76,15 @@ class SimBus:
                 return dev
         return None
 
-    def handle(self, unit: int, pdu: bytes) -> tuple[int, bytes] | None:
-        """Process one request. Returns (reply unit, reply PDU) or None for no reply."""
+    def handle(self, unit: int, pdu: bytes, baudrate: int | None = None) -> tuple[int, bytes] | None:
+        """Process one request. Returns (reply unit, reply PDU) or None for no reply.
+
+        ``baudrate`` (RTU): devices configured for another speed do not hear the request.
+        """
         if not pdu:
             return None
-        targets = self.devices if unit == 0 else [d for d in self.devices if d.unit == unit]
+        targets = [d for d in self.devices if (unit == 0 or d.unit == unit)
+                   and (baudrate is None or d.baudrate == baudrate) and pdu[0] not in d.silent_functions]
         reply = None
         for dev in list(targets):
             result = self._device(dev, pdu)
@@ -193,12 +201,14 @@ class SimulatedLink(Link):
     #: one bus per process so IDs changed in one connection persist for the session
     shared_bus: SimBus | None = None
 
-    def __init__(self, kind: str, label: str = "") -> None:
+    def __init__(self, kind: str, label: str = "", settings=None) -> None:
         super().__init__()
         if kind not in ("rtu", "tcp", "echo"):
             raise ValueError("kind must be rtu, tcp or echo")
         self.kind = kind
         self.label = label
+        #: SerialSettings copy for serial kinds (the baud rate decides which devices hear us)
+        self.settings = replace(settings) if settings is not None and hasattr(settings, "baudrate") else None
         if SimulatedLink.shared_bus is None:
             SimulatedLink.shared_bus = SimBus()
         self.bus = SimulatedLink.shared_bus
@@ -208,7 +218,17 @@ class SimulatedLink(Link):
     @property
     def description(self) -> str:
         what = {"rtu": "Modbus RTU bus", "tcp": "Modbus TCP server", "echo": "echo device"}[self.kind]
-        return f"SIMULATED {what}" + (f" ({self.label})" if self.label else "")
+        label = self.settings.summary() if self.settings is not None else self.label
+        return f"SIMULATED {what}" + (f" ({label})" if label else "")
+
+    @property
+    def baudrate(self) -> int | None:
+        return self.settings.baudrate if self.settings is not None else None
+
+    async def _set_baudrate_impl(self, baudrate: int) -> None:
+        if self.settings is None:
+            raise LinkError("this link has no baud rate")
+        self.settings.baudrate = baudrate
 
     async def _open_impl(self) -> None:
         self._pending.clear()
@@ -261,7 +281,7 @@ class SimulatedLink(Link):
             del buf[:need]
             if not check_crc16_modbus(frame):
                 continue  # devices ignore frames with a bad CRC
-            result = self.bus.handle(frame[0], frame[1:-2])
+            result = self.bus.handle(frame[0], frame[1:-2], self.baudrate)
             if result is not None:
                 unit, pdu = result
                 body = bytes([unit]) + pdu

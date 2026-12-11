@@ -253,6 +253,36 @@ class RtuClientTests(unittest.IsolatedAsyncioTestCase):
 
 @unittest.skipUnless(HAVE_DEPS and os.name == "posix", "needs pty-based virtual serial ports")
 class RtuAgainstPymodbusTests(unittest.IsolatedAsyncioTestCase):
+    async def test_baud_rate_change_on_open_port(self) -> None:
+        from fakes import HOLDING, modbus_rtu_server
+
+        from modbus_utility.config.settings import SerialSettings
+        from modbus_utility.core.modbus_client import ModbusClient
+        from modbus_utility.core.raw_serial import SerialLink
+        from modbus_utility.core.transport import LinkError
+
+        async with modbus_rtu_server() as (port, _cable):
+            settings = SerialSettings(port=port, baudrate=9600)
+            link = SerialLink(settings)
+            await link.open()
+            try:
+                client = ModbusClient(link, "rtu", timeout=1.0, baudrate=9600)
+                for baud in (4800, 115200, 19200):
+                    await link.set_baudrate(baud)  # pyserial reconfigures the open port
+                    client.baudrate = baud
+                    self.assertEqual(link._serial.baudrate, baud)
+                    self.assertIn(str(baud), link.description)
+                    r = await client.read(1, 3, 0, 2)  # pty ignores the speed: the port must still work
+                    self.assertTrue(r.ok, r.message)
+                    self.assertEqual(r.values, HOLDING[:2])
+                with self.assertRaises(LinkError):
+                    await link.set_baudrate(10)
+                self.assertEqual(settings.baudrate, 9600, "caller's settings are not modified")
+            finally:
+                await link.close()
+        with self.assertRaises(LinkError):
+            await link.set_baudrate(9600)  # closed
+
     async def test_reads(self) -> None:
         from fakes import HOLDING, modbus_rtu_server
 
