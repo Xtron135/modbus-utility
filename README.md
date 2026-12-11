@@ -5,7 +5,7 @@ scan Modbus RTU/TCP devices, change Unit (slave) IDs, and monitor raw RS485 /
 RS232 / TCP traffic. Runs entirely in a terminal - Windows, Linux, Raspberry Pi
 OS and headless/SSH sessions. No GUI, browser or web server required.
 
-> **Status: all 7 development stages implemented (v0.9.0).** Setup manager,
+> **Status: all 7 development stages implemented (v0.9.1).** Setup manager,
 > launchers, serial/TCP connections, scanner, Unit ID manager, device profiles,
 > HEX command builder, raw terminal and a simulation mode are implemented and
 > covered by automated tests. Real-hardware validation is still to be done with
