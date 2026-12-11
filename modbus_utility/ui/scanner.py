@@ -367,6 +367,8 @@ class ScannerScreen(Screen[None]):
         return settings, errors
 
     def _notes(self, text: str, level: str = "info") -> None:
+        if not self.is_attached:
+            return
         notes = self.query_one("#scan-notes", Static)
         notes.set_classes(f"msg-{level}" if level != "info" else "")
         notes.update(text)
@@ -416,7 +418,7 @@ class ScannerScreen(Screen[None]):
         self._update_found_title()
 
     def _show_summary(self, s: ScanSummary | None) -> None:
-        if s is None:
+        if s is None or not self.is_attached:
             return
         bar = self.query_one("#scan-progress", ProgressBar)
         bar.update(total=max(s.total, 1), progress=s.done)
@@ -438,6 +440,8 @@ class ScannerScreen(Screen[None]):
     # ------------------------------------------------------------------ callbacks from the scanner
     def _on_result(self, r: ScanResult) -> None:
         self.mu_app.scan_results.append(r)
+        if not self.is_attached:  # app quitting while the scan finishes
+            return
         table = self.query_one("#scan-table", DataTable)
         table.add_row(*self._row(r))
         table.move_cursor(row=table.row_count - 1)  # follow the scan
@@ -547,7 +551,7 @@ class ScannerScreen(Screen[None]):
         finally:
             self.scanner = None
             self._set_running(False)
-        if summary is None:
+        if summary is None or not self.is_attached:
             await self._restore_baudrate()
             return
         self._show_summary(summary)
@@ -637,6 +641,8 @@ class ScannerScreen(Screen[None]):
                                               self.read_form()[0].function), answer)
 
     def _set_running(self, running: bool) -> None:
+        if not self.is_attached:  # page closed / app quitting while the scan ran
+            return
         self.query_one("#start", Button).disabled = running
         self.query_one("#stop", Button).disabled = not running
 

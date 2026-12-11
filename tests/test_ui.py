@@ -619,6 +619,21 @@ class SimulationUiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(app.settings.for_mode(CommunicationMode.MODBUS_RTU).baudrate, 9600)
             self.assertIs(app.screen, scr)
 
+    async def test_quit_while_sweep_runs(self) -> None:
+        from modbus_utility.core.simulator import SimulatedLink
+
+        app = ModbusUtilityApp(self.paths, simulate=True)
+        async with app.run_test(size=(140, 45)) as pilot:
+            SimulatedLink.shared_bus.devices[:] = []
+            await self._connect(app, CommunicationMode.MODBUS_RTU)
+            await pilot.press("f3")
+            await pilot.pause()
+            await pilot.press("ctrl+r")
+            await pilot.pause(0.5)
+            self.assertIsNotNone(app.screen.scanner)
+            self.assertEqual(app.scan_summary.steps_total, 16)
+        # leaving run_test without an exception = the cancelled scan did not touch the removed page
+
     async def test_unit_id_requires_connection(self) -> None:
         app = ModbusUtilityApp(self.paths, simulate=True)
         async with app.run_test(size=(140, 45)) as pilot:
