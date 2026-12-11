@@ -4,6 +4,24 @@ All notable changes to Modbus Utility are documented here.
 Dependency changes MUST be recorded in the "Dependencies" section of each release
 (see docs/DEPENDENCY_MANAGEMENT.md).
 
+## [0.8.0] - 2026-12-11 - Scanning and Unit ID change as main features
+
+### Changed
+- Main menu: a **Main tools** box with large SCAN DEVICES (F3) and CHANGE UNIT ID (F9)
+  buttons, plus buttons for the raw terminal, device profiles and the HEX builder.
+- Scanner page:
+  - Has its own **Connection** section: mode (RTU/TCP), saved settings, and Connect (F8) /
+    Settings (F2) / Disconnect buttons. No need to go through the configuration page.
+  - Results are split into **All scanned IDs** (every ID, including no-response) and
+    **Responded devices** (only IDs that answered), with a *Change Unit ID* button.
+    This replaces the "only show responding" checkbox (Ctrl+O).
+- Configuration pages:
+  - Modbus pages show *Scan devices* and *Change Unit ID* buttons; raw pages show *Raw terminal*.
+  - The test read is now an optional, collapsed "Quick test read" panel (Ctrl+T opens it and reads).
+
+### Dependencies
+- No changes.
+
 ## [0.7.0] - 2026-12-10 - Stage 7: Testing and documentation
 
 ### Added

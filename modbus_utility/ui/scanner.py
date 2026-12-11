@@ -26,7 +26,10 @@ from ..core.ip_ranges import HostListError, parse_hosts
 from ..core.modbus_protocol import READ_FUNCTIONS
 from ..core.modes import CommunicationMode
 from ..core.scan_export import export_csv
+from .configuration import ConfigurationScreen
 from .widgets import ConnectionStatus, TrafficMonitor
+
+MODBUS_MODES = (CommunicationMode.MODBUS_RTU, CommunicationMode.MODBUS_TCP)
 
 if TYPE_CHECKING:
     from .app import ModbusUtilityApp
@@ -75,14 +78,13 @@ class ScannerScreen(Screen[None]):
         Binding("ctrl+r", "start", "Start", priority=True),
         Binding("ctrl+x", "stop", "Stop", priority=True),
         Binding("ctrl+e", "export", "Export", priority=True),
-        Binding("ctrl+o", "toggle_only", "Only responding", show=False, priority=True),
         Binding("ctrl+u", "change_id", "Change ID", priority=True),
+        Binding("f8", "connect", "Connect"),
     ]
 
     def __init__(self) -> None:
         super().__init__()
         self.scanner: DeviceScanner | None = None
-        self.only_responding = False
 
     @property
     def mu_app(self) -> "ModbusUtilityApp":
@@ -95,7 +97,15 @@ class ScannerScreen(Screen[None]):
         yield ConnectionStatus(id="status")
         with Horizontal(id="scan-body"):
             with VerticalScroll(id="scan-form"):
-                yield Static("[b]Scan settings[/b] (read-only requests)", classes="section-title")
+                yield Static("[b]1. Connection[/b]", classes="section-title")
+                yield FormRow("Mode", Select([(m.title, m.key) for m in MODBUS_MODES],
+                                             value=self._default_mode().key, allow_blank=False, id="scan-mode"))
+                yield Static("", id="conn-summary", classes="hint")
+                with Horizontal(id="conn-buttons"):
+                    yield Button("Connect (F8)", id="connect", variant="success")
+                    yield Button("Settings (F2)", id="settings")
+                    yield Button("Disconnect", id="disconnect", variant="error")
+                yield Static("[b]2. Scan settings[/b] (read-only requests)", classes="section-title")
                 yield FormRow("Start Unit ID", Input(str(s.start_unit), type="integer", id="start_unit"))
                 yield FormRow("End Unit ID", Input(str(s.end_unit), type="integer", id="end_unit"))
                 yield FormRow("Function", Select([(f"{int(fc):02d} {name}", int(fc)) for fc, (name, _) in READ_FUNCTIONS.items()],
@@ -112,8 +122,9 @@ class ScannerScreen(Screen[None]):
                                                   placeholder="blank = connected device"))
                 yield Static("Multiple hosts: 192.168.1.10, 192.168.1.20-30, 10.0.0.0/28 "
                              "(uses the MODBUS TCP port/timeouts)", classes="dim hint")
+                yield Static("[b]3. Scan[/b]", classes="section-title")
                 with Horizontal(id="scan-buttons"):
-                    yield Button("Start (Ctrl+R)", id="start", variant="success")
+                    yield Button("Start scan (Ctrl+R)", id="start", variant="success")
                     yield Button("Stop (Ctrl+X)", id="stop", variant="error", disabled=True)
                 with Horizontal(id="scan-buttons2"):
                     yield Button("Export CSV (Ctrl+E)", id="export")
@@ -122,8 +133,12 @@ class ScannerScreen(Screen[None]):
                 yield Static("", id="scan-target")
                 yield ProgressBar(total=1, show_eta=True, id="scan-progress")
                 yield Static("", id="scan-counters")
-                yield Checkbox("Only show responding / unverified IDs (Ctrl+O)", False, id="only")
-                yield DataTable(id="scan-table", zebra_stripes=True, cursor_type="row")
+                with Horizontal(id="scan-tables"):
+                    with Vertical(id="all-pane"):
+                        yield DataTable(id="scan-table", zebra_stripes=True, cursor_type="row")
+                    with Vertical(id="found-pane"):
+                        yield DataTable(id="found-table", zebra_stripes=True, cursor_type="row")
+                        yield Button("Change Unit ID (Ctrl+U)", id="change-id", variant="warning")
                 yield Static("", id="scan-notes")
         yield TrafficMonitor(id="traffic")
         yield Footer()
@@ -132,7 +147,12 @@ class ScannerScreen(Screen[None]):
         self.sub_title = "Modbus device scanner"
         table = self.query_one("#scan-table", DataTable)
         table.add_columns("Target", "Unit", "Status", "ms", "FC", "Tries", "Device info", "Details", "Error")
+        found = self.query_one("#found-table", DataTable)
+        found.add_columns("Unit", "Status", "ms", "Device info", "Target")
+        self.query_one("#all-pane").border_title = "All scanned IDs"
+        self._update_found_title()
         self.mu_app.refresh_status()
+        self._describe_connection()
         self._describe_target()
         # restore the last scan of this session
         if self.mu_app.scan_results:
@@ -142,6 +162,61 @@ class ScannerScreen(Screen[None]):
 
     def on_resize(self, event: events.Resize) -> None:
         self.set_class(event.size.width < NARROW, "narrow")
+
+    # ------------------------------------------------------------------ connection
+    def _default_mode(self) -> CommunicationMode:
+        cm = self.mu_app.connection
+        for mode in (cm.mode if cm.connected else None, self.mu_app.active_mode):
+            if mode in MODBUS_MODES:
+                return mode
+        return CommunicationMode.MODBUS_RTU
+
+    def _selected_mode(self) -> CommunicationMode:
+        return CommunicationMode.from_key(str(self.query_one("#scan-mode", Select).value))
+
+    def _describe_connection(self) -> None:
+        mode = self._selected_mode()
+        settings = self.mu_app.settings.for_mode(mode)
+        cm = self.mu_app.connection
+        if cm.connected and cm.mode is mode:
+            text = f"[green]Connected[/green]: {escape(settings.summary())}"
+        else:
+            text = f"Saved settings: {escape(settings.summary())}  (change with F2)"
+            if mode.is_serial and not getattr(settings, "port", "") and not self.mu_app.simulate:
+                text += "\n[yellow]No serial port set - press F2 first.[/yellow]"
+        self.query_one("#conn-summary", Static).update(text)
+        self._describe_target()
+
+    def on_screen_resume(self) -> None:
+        self._describe_connection()
+
+    def connection_changed(self) -> None:
+        """Called by the app on every connection state change."""
+        self._describe_connection()
+
+    def action_connect(self) -> None:
+        if self.scanner is not None:
+            self.notify("Stop the scan first.", severity="warning")
+            return
+        mode = self._selected_mode()
+        settings = self.mu_app.settings.for_mode(mode)
+        errors = settings.validate()
+        if errors:
+            self._notes("Cannot connect - fix the settings (F2):\n• " + "\n• ".join(escape(e) for e in errors),
+                        "error")
+            return
+        self.run_worker(self._connect(mode, settings), group="connection", exclusive=True)
+
+    async def _connect(self, mode: CommunicationMode, settings) -> None:
+        self._notes(f"Connecting to {escape(settings.summary())} ...", "warn")
+        if await self.mu_app.connect_mode(mode, settings):
+            self._notes("Connected. Press Ctrl+R to scan.", "ok")
+        else:
+            self._notes(f"Connect failed: {escape(self.mu_app.connection.last_error)}", "error")
+        self._describe_connection()
+
+    def action_settings(self) -> None:
+        self.app.push_screen(ConfigurationScreen(self._selected_mode()))
 
     # ------------------------------------------------------------------ helpers
     def _describe_target(self) -> None:
@@ -153,13 +228,16 @@ class ScannerScreen(Screen[None]):
         elif cm.connected and cm.modbus is not None and cm.mode is not None:
             text = f"Target: {cm.mode.title} - {cm.link.description if cm.link else ''}"
         else:
-            text = ("[b]No Modbus connection.[/b] Connect in MODBUS RTU or MODBUS TCP (F2, then F8), "
-                    "or enter TCP hosts.")
+            text = "[b]Not connected.[/b] Pick the mode and press Connect (F8), or enter TCP hosts."
         self.query_one("#scan-target", Static).update(text)
 
     def on_input_changed(self, event: Input.Changed) -> None:
         if event.input.id == "tcp_hosts":
             self._describe_target()
+
+    def on_select_changed(self, event: Select.Changed) -> None:
+        if event.select.id == "scan-mode":
+            self._describe_connection()
 
     def read_form(self) -> tuple[ScanSettings, list[str]]:
         errors: list[str] = []
@@ -199,15 +277,35 @@ class ScannerScreen(Screen[None]):
             r.error,
         )
 
-    def _visible(self, r: ScanResult) -> bool:
-        return not self.only_responding or r.status in (*CONFIRMED_STATES, "unverified", "error")
+    @staticmethod
+    def _responded(r: ScanResult) -> bool:
+        """Something answered at this ID (confirmed, or a garbled reply worth checking)."""
+        return r.unit >= 0 and (r.confirmed or r.status == "unverified")
+
+    def _found_row(self, r: ScanResult) -> tuple:
+        return (str(r.unit), Text(r.status.upper(), style=STATUS_STYLE.get(r.status, "")),
+                "" if r.elapsed_ms is None else f"{r.elapsed_ms:.0f}", r.device_info, r.host or "-")
+
+    def found_results(self) -> list[ScanResult]:
+        return [r for r in self.mu_app.scan_results if self._responded(r)]
+
+    def _update_found_title(self) -> None:
+        found = self.found_results()
+        confirmed = sum(1 for r in found if r.confirmed)
+        title = f"Responded: {confirmed}"
+        title += f" (+{len(found) - confirmed} unverified)" if len(found) > confirmed else ""
+        self.query_one("#found-pane").border_title = title
 
     def _rebuild_table(self) -> None:
         table = self.query_one("#scan-table", DataTable)
+        found = self.query_one("#found-table", DataTable)
         table.clear()
+        found.clear()
         for r in self.mu_app.scan_results:
-            if self._visible(r):
-                table.add_row(*self._row(r))
+            table.add_row(*self._row(r))
+            if self._responded(r):
+                found.add_row(*self._found_row(r))
+        self._update_found_title()
 
     def _show_summary(self, s: ScanSummary | None) -> None:
         if s is None:
@@ -229,11 +327,13 @@ class ScannerScreen(Screen[None]):
     # ------------------------------------------------------------------ callbacks from the scanner
     def _on_result(self, r: ScanResult) -> None:
         self.mu_app.scan_results.append(r)
-        if self._visible(r):
-            table = self.query_one("#scan-table", DataTable)
-            table.add_row(*self._row(r))
-            if r.confirmed or r.status == "unverified":
-                table.move_cursor(row=table.row_count - 1)
+        table = self.query_one("#scan-table", DataTable)
+        table.add_row(*self._row(r))
+        table.move_cursor(row=table.row_count - 1)  # follow the scan
+        if self._responded(r):
+            found = self.query_one("#found-table", DataTable)
+            found.add_row(*self._found_row(r))
+            self._update_found_title()
 
     def _on_progress(self, s: ScanSummary) -> None:
         self.mu_app.scan_summary = s
@@ -260,7 +360,7 @@ class ScannerScreen(Screen[None]):
         elif cm.connected and cm.modbus is not None:
             framing = cm.modbus.framing
         else:
-            self._notes("Not connected in a Modbus mode. Connect first (F2 → F8) or enter TCP hosts.", "error")
+            self._notes("Not connected. Pick the mode and press Connect (F8) first, or enter TCP hosts.", "error")
             return
         try:
             units = unit_range(settings, framing)
@@ -276,7 +376,7 @@ class ScannerScreen(Screen[None]):
         best, worst = estimate_seconds(settings, len(units), max(len(hosts), 1))
         self.mu_app.scan_results = []
         self.mu_app.scan_summary = None
-        self.query_one("#scan-table", DataTable).clear()
+        self._rebuild_table()
         self._notes(f"Scanning {len(units)} Unit ID(s)" + (f" on {len(hosts)} host(s)" if hosts else "")
                     + f" - worst case about {worst:.0f} s if nothing answers.")
         self.scanner = DeviceScanner(settings, self._on_result, self._on_progress)
@@ -350,32 +450,28 @@ class ScannerScreen(Screen[None]):
         self.notify(f"Saved {path}", timeout=8)
 
     def action_change_id(self) -> None:
-        """Open the Unit ID manager for the highlighted result."""
+        """Open the Unit ID manager for the selected responded device (or the highlighted row)."""
         from .unit_id import UnitIdScreen
 
         if self.scanner is not None:
             self.notify("Stop the scan first.", severity="warning")
             return
+        found = self.query_one("#found-table", DataTable)
         table = self.query_one("#scan-table", DataTable)
-        visible = [r for r in self.mu_app.scan_results if self._visible(r)]
         unit = None
-        if visible and 0 <= table.cursor_row < len(visible):
-            r = visible[table.cursor_row]
-            if r.unit >= 0:
-                unit = r.unit
+        if table.has_focus and 0 <= table.cursor_row < len(self.mu_app.scan_results):
+            r = self.mu_app.scan_results[table.cursor_row]
+            unit = r.unit if r.unit >= 0 else None
+        else:
+            devices = self.found_results()
+            if devices and 0 <= found.cursor_row < len(devices):
+                unit = devices[found.cursor_row].unit
         self.app.push_screen(UnitIdScreen(unit))
-
-    def action_toggle_only(self) -> None:
-        box = self.query_one("#only", Checkbox)
-        box.value = not box.value
-
-    def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
-        if event.checkbox.id == "only":
-            self.only_responding = event.value
-            self._rebuild_table()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         handler = {"start": self.action_start, "stop": self.action_stop,
-                   "export": self.action_export, "back": self.action_back}.get(event.button.id or "")
+                   "export": self.action_export, "back": self.action_back, "connect": self.action_connect,
+                   "settings": self.action_settings, "disconnect": self.app.action_disconnect,
+                   "change-id": self.action_change_id}.get(event.button.id or "")
         if handler:
             handler()

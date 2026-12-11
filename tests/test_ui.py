@@ -386,10 +386,11 @@ class ScannerUiTests(unittest.IsolatedAsyncioTestCase):
                 await pilot.pause(0.2)
                 self.assertEqual(app.scan_summary.confirmed, 2)
                 table = scr.query_one("#scan-table", DataTable)
-                self.assertEqual(table.row_count, 6)
-                await pilot.press("ctrl+o")
-                await pilot.pause()
-                self.assertEqual(table.row_count, 2)
+                self.assertEqual(table.row_count, 6)  # all scanned IDs
+                found = scr.query_one("#found-table", DataTable)
+                self.assertEqual(found.row_count, 2)  # responded devices only
+                self.assertEqual([str(found.get_row_at(i)[0]) for i in range(2)], ["2", "4"])
+                self.assertIn("Responded: 2", scr.query_one("#found-pane").border_title)
                 await pilot.press("ctrl+e")
                 await pilot.pause()
                 self.assertEqual(len(list(self.paths.scans_dir.glob("scan-*.csv"))), 1)
@@ -469,9 +470,10 @@ class SimulationUiTests(unittest.IsolatedAsyncioTestCase):
             await self._wait(pilot, lambda: scanner.scanner is None and app.scan_summary is not None
                              and app.scan_summary.done == 20)
             self.assertEqual(sorted(r.unit for r in app.scan_results if r.confirmed), [1, 5, 17])
-            await pilot.press("ctrl+o")  # only responding rows: 1, 5, 17
-            await pilot.pause()
-            scanner.query_one("#scan-table").move_cursor(row=1)
+            found = scanner.query_one("#found-table")
+            self.assertEqual(found.row_count, 3)  # responded devices: 1, 5, 17
+            found.focus()
+            found.move_cursor(row=1)
             await pilot.press("ctrl+u")
             await pilot.pause()
             screen = app.screen
@@ -510,6 +512,35 @@ class SimulationUiTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("1234", text)
             for record in app.traffic:
                 self.assertNotIn("12 34", record.hex())
+
+    async def test_main_menu_scan_button_and_connect_from_scanner(self) -> None:
+        from textual.widgets import Select
+
+        from modbus_utility.ui.scanner import ScannerScreen
+
+        app = ModbusUtilityApp(self.paths, simulate=True)
+        async with app.run_test(size=(140, 45)) as pilot:
+            await pilot.pause()
+            await pilot.click("#tool-scan")
+            await pilot.pause()
+            scanner = app.screen
+            self.assertIsInstance(scanner, ScannerScreen)
+            scanner.query_one("#scan-mode", Select).value = "modbus_tcp"
+            await pilot.pause()
+            await pilot.press("f8")
+            await self._wait(pilot, lambda: app.connection.connected)
+            self.assertEqual(app.connection.mode, CommunicationMode.MODBUS_TCP)
+            await pilot.pause()
+            self.assertIn("Connected", str(scanner.query_one("#conn-summary").render()))
+            await pilot.click("#disconnect")
+            await self._wait(pilot, lambda: not app.connection.connected)
+            await pilot.pause()
+            self.assertIn("Saved settings", str(scanner.query_one("#conn-summary").render()))
+            await pilot.press("escape")
+            await pilot.pause()
+            await pilot.click("#tool-unit-id")
+            await pilot.pause()
+            self.assertEqual(type(app.screen).__name__, "UnitIdScreen")
 
     async def test_unit_id_requires_connection(self) -> None:
         app = ModbusUtilityApp(self.paths, simulate=True)

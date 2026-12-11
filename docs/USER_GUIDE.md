@@ -13,6 +13,12 @@ The dashboard **MODBUS UTILITY** lists the communication modes:
 Move with ↑/↓ (the right panel shows the mode description and its saved
 configuration) and press **Enter** or **F2**, or press the number **1-5**.
 
+The **Main tools** box gives direct access to the two main features:
+**SCAN DEVICES (F3)** and **CHANGE UNIT ID (F9)**. Below them are buttons for the
+raw terminal (F4), device profiles (F6) and the HEX builder (F7). A configuration
+page shows *Scan devices* / *Change Unit ID* (Modbus) or *Raw terminal* (raw
+modes) buttons as well.
+
 The top bar shows the connection status and the active mode. The event log at
 the bottom shows timestamped events and errors (also written to the log file).
 
@@ -59,9 +65,10 @@ disconnects cleanly.
 Errors are explained in plain words (port in use by another program, permission
 denied, connection refused, timeout, unknown host) in the form and the event log.
 
-## Modbus test read (Ctrl+T)
+## Quick test read (Ctrl+T, optional)
 
-Available on the MODBUS RTU and MODBUS TCP pages once connected. Choose Unit ID,
+A collapsed panel on the MODBUS RTU and MODBUS TCP pages, for reading one Unit ID
+once connected (Ctrl+T opens it). To find devices, use the scanner instead. Choose Unit ID,
 function (01 coils, 02 discrete inputs, 03 holding registers, 04 input
 registers), start address (0-based, as on the wire) and count. It is read-only.
 
@@ -105,6 +112,19 @@ so very fast replies at high baud rates can be cut off.
 ## Modbus device scanner (F3)
 
 The scanner checks a range of Unit IDs. It only sends **read** requests.
+Open it with the green **SCAN DEVICES** button on the main menu, **F3**, or the
+*Scan devices* button on a Modbus configuration page.
+
+**Page layout**
+1. **Connection**: pick MODBUS RTU or MODBUS TCP and press **Connect (F8)**. The
+   saved settings of that mode are used; **Settings (F2)** opens them for editing.
+2. **Scan settings**.
+3. **Scan**: start / stop / export.
+
+Results are shown in two panes:
+- **All scanned IDs**: every ID with its status, including no-response.
+- **Responded devices**: only the IDs that answered (confirmed, plus unverified garbled replies).
+  Select one and press **Change Unit ID (Ctrl+U)** to open the Unit ID manager for it.
 
 **What it scans**
 - *Through the active connection*: connect first in MODBUS RTU or MODBUS TCP (F2, then F8).
@@ -125,7 +145,7 @@ The scanner checks a range of Unit IDs. It only sends **read** requests.
 | Read device identification | Asks confirmed IDs for vendor / product / revision (FC 43/14). Many devices don't support this; they show *(FC43 not supported)*. |
 
 **Shortcuts**: **Ctrl+R** start, **Ctrl+X** stop (after the request in flight),
-**Ctrl+O** only show responding IDs, **Ctrl+E** export to CSV (user-data `scans/` folder).
+**Ctrl+E** export to CSV (user-data `scans/` folder), **Ctrl+U** change the Unit ID of the selected device.
 The progress bar shows an ETA. Before starting, the worst-case time (nothing answers) is shown.
 
 **Result status**
