@@ -146,6 +146,72 @@ class ConfirmScreen(ModalScreen[bool]):
         self.dismiss(value)
 
 
+def _fkey_number(key: str) -> int | None:
+    if len(key) > 1 and key[0] == "f" and key[1:].isdigit():
+        return int(key[1:])
+    return None
+
+
+def function_key_entries(app, page) -> list[tuple[str, str, str, object]]:
+    """(key, description, action, target) for every F-key on ``page``, F1 first.
+
+    App-wide F-keys come first; a page binding for the same key (e.g. F5 on a
+    configuration page) replaces the app one, as it does when the key is pressed.
+    """
+    found: dict[int, tuple[str, str, str, object]] = {}
+    for target in (app, page):
+        for binding in getattr(type(target), "BINDINGS", []):
+            if not isinstance(binding, Binding):
+                continue
+            for key in binding.key.split(","):
+                key = key.strip()
+                number = _fkey_number(key)
+                if number is not None and binding.action != "options":
+                    found[number] = (key.upper(), binding.description, binding.action, target)
+    return [found[n] for n in sorted(found)]
+
+
+class OptionsScreen(ModalScreen["tuple[str, object] | None"]):
+    """The F-key shortcuts of the current page, ascending. Enter/click runs one, Esc closes."""
+
+    BINDINGS = [Binding("escape,o,f12", "close", "Close")]
+    DEFAULT_CSS = """
+    OptionsScreen { align: center middle; }
+    OptionsScreen > Vertical {
+        width: 46; height: auto; max-height: 90%;
+        border: thick $accent; background: $surface; padding: 0 1;
+    }
+    OptionsScreen OptionList { height: auto; max-height: 20; border: none; }
+    OptionsScreen .options-hint { color: $text-muted; }
+    """
+
+    def __init__(self, entries: list[tuple[str, str, str, object]]) -> None:
+        super().__init__()
+        self.entries = entries
+
+    def compose(self) -> ComposeResult:
+        from textual.widgets import OptionList
+        from textual.widgets.option_list import Option
+
+        with Vertical():
+            yield Static("[b]Options[/b] - function keys", id="options-title")
+            yield OptionList(*[Option(Text.assemble((f"{key:<4}", "bold"), "  ", desc), id=f"opt-{i}")
+                               for i, (key, desc, _, _) in enumerate(self.entries)], id="options-list")
+            yield Static("Enter / click runs it · the F-keys also work directly · Esc closes",
+                         classes="options-hint")
+
+    def on_mount(self) -> None:
+        self.border_title = "Options"
+        self.query_one("#options-list").focus()
+
+    def on_option_list_option_selected(self, event) -> None:
+        _, _, action, target = self.entries[event.option_index]
+        self.dismiss((action, target))
+
+    def action_close(self) -> None:
+        self.dismiss(None)
+
+
 HELP_TEXT = """\
 # Modbus Utility - Help
 
@@ -153,6 +219,7 @@ HELP_TEXT = """\
 
 | Key | Action |
 |-----|--------|
+| **O** / **F12** | Options: list of all F-key shortcuts (click or Enter runs one) |
 | **F1** | This help |
 | **F2** | Connection configuration for the selected mode |
 | **F3** | Modbus device scanner |

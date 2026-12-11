@@ -23,7 +23,7 @@ from ..core.modes import CommunicationMode
 from ..core.transport import LinkError, TrafficRecord
 from .configuration import ConfigurationScreen
 from .main_menu import MainMenuScreen
-from .widgets import ConnectionStatus, Event, EventLog, HelpScreen, TrafficMonitor
+from .widgets import ConnectionStatus, Event, EventLog, HelpScreen, OptionsScreen, TrafficMonitor, function_key_entries
 
 log = logging.getLogger("modbus_utility")
 
@@ -59,15 +59,18 @@ class ModbusUtilityApp(App[int]):
     ENABLE_COMMAND_PALETTE = False
 
     BINDINGS = [
-        Binding("f1", "help", "Help"),
-        Binding("f2", "configure", "Config"),
-        Binding("f3", "scan", "Scan"),
-        Binding("f4", "raw", "Raw"),
-        Binding("f5", "refresh", "Refresh"),
-        Binding("f6", "profiles", "Profiles"),
-        Binding("f7", "builder", "Builder"),
-        Binding("f9", "unit_id", "Change ID"),
-        Binding("f10", "disconnect", "Disconnect"),
+        # F-keys work everywhere but are listed in the Options popup, not the footer
+        Binding("f1", "help", "Help", show=False),
+        Binding("f2", "configure", "Config", show=False),
+        Binding("f3", "scan", "Scan", show=False),
+        Binding("f4", "raw", "Raw terminal", show=False),
+        Binding("f5", "refresh", "Refresh", show=False),
+        Binding("f6", "profiles", "Device profiles", show=False),
+        Binding("f7", "builder", "HEX builder", show=False),
+        Binding("f9", "unit_id", "Change Unit ID", show=False),
+        Binding("f10", "disconnect", "Disconnect", show=False),
+        Binding("o", "options", "Options"),
+        Binding("f12", "options", "Options", show=False, priority=True),
         Binding("q", "quit", "Quit"),
         Binding("ctrl+q", "quit", "Quit", show=False, priority=True),
     ]
@@ -220,6 +223,21 @@ class ModbusUtilityApp(App[int]):
         return None
 
     # ------------------------------------------------------------------ actions
+    def action_options(self) -> None:
+        """Popup with every F-key shortcut of the current page (F1-F12, ascending)."""
+        if isinstance(self.screen, OptionsScreen):
+            self.screen.dismiss(None)
+            return
+        page = self.screen
+        entries = function_key_entries(self, page)
+
+        def run(choice: "tuple[str, object] | None") -> None:
+            if choice is not None:
+                action, target = choice
+                self.call_later(target.run_action, action)  # type: ignore[attr-defined]
+
+        self.push_screen(OptionsScreen(entries), run)
+
     def action_help(self) -> None:
         if not isinstance(self.screen, HelpScreen):
             self.push_screen(HelpScreen())

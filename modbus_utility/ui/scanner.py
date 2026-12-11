@@ -169,7 +169,7 @@ class ScannerScreen(Screen[None]):
         Binding("ctrl+x", "stop", "Stop", priority=True),
         Binding("ctrl+e", "export", "Export", priority=True),
         Binding("ctrl+u", "change_id", "Change ID", priority=True),
-        Binding("f8", "connect", "Connect"),
+        Binding("f8", "connect", "Connect", show=False),
     ]
 
     def __init__(self) -> None:

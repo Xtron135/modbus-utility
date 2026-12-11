@@ -666,6 +666,34 @@ class SimulationUiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(app.scan_summary.steps_total, 16)
         # leaving run_test without an exception = the cancelled scan did not touch the removed page
 
+    async def test_options_popup_lists_function_keys(self) -> None:
+        from textual.widgets import Footer
+
+        from modbus_utility.ui.scanner import ScannerScreen
+        from modbus_utility.ui.widgets import OptionsScreen
+
+        app = ModbusUtilityApp(self.paths, simulate=True)
+        async with app.run_test(size=(120, 38)) as pilot:
+            await pilot.pause()
+            shown = {key for key, active in app.screen.active_bindings.items() if active.binding.show}
+            self.assertIn("o", shown)
+            self.assertFalse([k for k in shown if k.startswith("f") and k[1:].isdigit()], shown)
+            await pilot.press("o")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, OptionsScreen)
+            keys = [e[0] for e in app.screen.entries]
+            self.assertEqual(keys, ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F9", "F10"])
+            await pilot.press("down", "down", "enter")  # F3 Scan
+            await pilot.pause(0.3)
+            self.assertIsInstance(app.screen, ScannerScreen)
+            await pilot.press("f12")
+            await pilot.pause()
+            self.assertIn("F8", [e[0] for e in app.screen.entries], "page F-keys are listed too")
+            await pilot.press("escape")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, ScannerScreen)
+            self.assertTrue(app.screen.query(Footer))
+
     async def test_unit_id_requires_connection(self) -> None:
         app = ModbusUtilityApp(self.paths, simulate=True)
         async with app.run_test(size=(140, 45)) as pilot:
