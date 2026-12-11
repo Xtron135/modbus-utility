@@ -72,7 +72,7 @@ class ConfigurationScreen(Screen[None]):
     BINDINGS = [
         Binding("escape", "back", "Back"),
         Binding("ctrl+s", "save", "Save"),
-        Binding("f8", "connect", "Connect"),
+        Binding("f8", "connect", "Connect", show=False),
         Binding("ctrl+p", "profiles", "Profiles"),
         Binding("ctrl+t", "test_read", "Test read", show=False),
         Binding("f5", "refresh", "Refresh ports", show=False),

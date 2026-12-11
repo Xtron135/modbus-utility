@@ -4,6 +4,18 @@ All notable changes to Modbus Utility are documented here.
 Dependency changes MUST be recorded in the "Dependencies" section of each release
 (see docs/DEPENDENCY_MANAGEMENT.md).
 
+## [0.9.2] - 2026-12-11 - Short footer with an Options popup
+
+### Changed
+- The bottom bar no longer lists F1-F10. It shows the page's own shortcuts plus
+  **O Options** (also **F12**, which works even while typing in a field).
+- Options opens a popup with every F-key of the current page in ascending order
+  (F1 Help ... F10 Disconnect, plus page keys such as F8 Connect). Enter or a click runs
+  the selected one; Esc closes. The F-keys themselves still work directly.
+
+### Dependencies
+- No changes.
+
 ## [0.9.1] - 2026-12-11 - Compact scanner page
 
 ### Changed

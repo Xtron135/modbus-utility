@@ -320,6 +320,9 @@ or wiring.
 
 ## Shortcuts
 
+The bottom bar shows only the current page's keys plus **O Options** (or **F12**).
+Options lists all F-keys of the page in order; Enter or a click runs one.
+
 F1 help · F2 configuration · F3 scanner · F4 raw terminal · F5 refresh ·
 F6 device profiles · F7 HEX builder · F8 connect · F9 Unit ID manager ·
 F10 disconnect · Ctrl+T test read · Ctrl+P connection profiles ·
