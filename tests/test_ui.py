@@ -380,6 +380,7 @@ class ScannerUiTests(unittest.IsolatedAsyncioTestCase):
                 scr = app.screen
                 scr.query_one("#limit_range", Checkbox).value = True
                 scr.query_one("#end_unit", Input).value = "6"
+                scr.query_one("#auto_sweep", Checkbox).value = False
                 scr.query_one("#timeout", Input).value = "50"
                 scr.query_one("#delay", Input).value = "0"
                 await pilot.press("ctrl+r")
@@ -419,6 +420,7 @@ class ScannerUiTests(unittest.IsolatedAsyncioTestCase):
                 scr.query_one("#tcp_hosts", Input).value = "127.0.0.1, localhost"
                 scr.query_one("#limit_range", Checkbox).value = True
                 scr.query_one("#end_unit", Input).value = "2"
+                scr.query_one("#auto_sweep", Checkbox).value = False
                 scr.query_one("#timeout", Input).value = "50"
                 await pilot.press("ctrl+r")
                 await self._wait(pilot, lambda: app.scan_summary is not None and app.scan_summary.duration_s > 0)
@@ -468,6 +470,7 @@ class SimulationUiTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsInstance(scanner, ScannerScreen)
             scanner.query_one("#limit_range", Checkbox).value = True
             scanner.query_one("#end_unit", Input).value = "20"
+            scanner.query_one("#auto_sweep", Checkbox).value = False
             scanner.query_one("#timeout", Input).value = "50"
             await pilot.press("ctrl+r")
             await self._wait(pilot, lambda: scanner.scanner is None and app.scan_summary is not None
@@ -575,15 +578,44 @@ class SimulationUiTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsInstance(app.screen, ConfirmScreen)
             self.assertIn("19200 baud", str(app.screen.query_one("Static").render()))
             self.assertEqual(app.connection.baudrate, 19200)
-            self.assertEqual(app.scan_summary.found_step, "19200 baud, FC03")
+            self.assertEqual(app.scan_summary.found_steps, ["19200 baud, FC03"])
+            self.assertEqual(len(app.scan_summary.tried), 16, "every combination was scanned")
             found = scr.query_one("#found-table", DataTable)
             self.assertEqual([str(found.get_row_at(i)[0]) for i in range(found.row_count)], ["1", "5"])
             self.assertEqual(str(found.get_row_at(0)[2]), "19200/FC03")
-            self.assertEqual(scr.query_one("#scan-table", DataTable).row_count, 18)  # 6 IDs x 3 steps
+            # 6 IDs x 16 steps, minus IDs 1 + 5 not asked again at 19200 with FC04/01/02
+            self.assertEqual(scr.query_one("#scan-table", DataTable).row_count, 6 * 16 - 6)
             await pilot.press("y")
             await pilot.pause()
             self.assertEqual(app.settings.for_mode(CommunicationMode.MODBUS_RTU).baudrate, 19200)
             self.assertIn("19200", app.store.path.read_text())
+
+    async def test_devices_at_two_baud_rates(self) -> None:
+        from textual.widgets import DataTable
+
+        from modbus_utility.core.simulator import SimulatedLink
+        from modbus_utility.ui.unit_id import UnitIdScreen
+
+        app = ModbusUtilityApp(self.paths, simulate=True)
+        async with app.run_test(size=(140, 45)) as pilot:
+            SimulatedLink.shared_bus.devices[0].baudrate = 19200  # unit 1 at 19200, unit 5 at 9600
+            scr = await self._scanner(app, pilot, "6")
+            await pilot.press("ctrl+r")
+            await self._wait(pilot, lambda: scr.scanner is None and app.scan_summary is not None
+                             and app.scan_summary.duration_s > 0, tries=300)
+            await pilot.pause(0.3)
+            self.assertEqual(app.scan_summary.found_steps, ["9600 baud, FC03", "19200 baud, FC03"])
+            self.assertIn("different baud rates", str(scr.query_one("#scan-notes").render()))
+            self.assertEqual(app.connection.baudrate, 9600, "link back at the original baud rate")
+            found = scr.query_one("#found-table", DataTable)
+            rows = [(str(found.get_row_at(i)[0]), str(found.get_row_at(i)[2])) for i in range(found.row_count)]
+            self.assertEqual(rows, [("5", "9600/FC03"), ("1", "19200/FC03")])
+            found.focus()
+            found.move_cursor(row=1)
+            await pilot.press("ctrl+u")
+            await self._wait(pilot, lambda: isinstance(app.screen, UnitIdScreen))
+            self.assertEqual(app.connection.baudrate, 19200, "Change Unit ID switched to the device's baud rate")
+            self.assertEqual(app.screen.query_one("#current_id", Input).value, "1")
 
     async def test_custom_prompt_after_sweep_found_nothing(self) -> None:
         from modbus_utility.core.simulator import SimulatedLink

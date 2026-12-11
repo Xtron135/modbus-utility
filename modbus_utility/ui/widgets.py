@@ -179,9 +179,10 @@ the next start.
 ## Scanner (F3)
 Pick MODBUS RTU or TCP and press **F8** to connect (or enter a TCP host list),
 then **Ctrl+R**. All IDs 1-247 are scanned unless *Limit Unit ID range* is ticked.
-*Auto* (default): if nothing answers at the current baud rate with FC03, the
-scanner tries 9600/4800/19200/115200 baud x FC03/04/01/02, then offers a custom
-baud rate / function. **Ctrl+X** stops, **Ctrl+E** exports CSV.
+*Auto* (default): after the current baud rate + FC03 the scanner tries every
+combination of 9600/4800/19200/115200 baud x FC03/04/01/02 and keeps going after
+finding devices - press **Ctrl+X** when you have them all. Nothing found: it
+offers a custom baud rate / function. **Ctrl+X** stops, **Ctrl+E** exports CSV.
 The right side shows *All scanned IDs* and *Responded devices*; **Ctrl+U**
 changes the Unit ID of the selected device.
 CONFIRMED = valid reply or Modbus exception; UNVERIFIED = garbled/CRC/wrong-unit

@@ -10,6 +10,7 @@ from textual import events
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.css.query import NoMatches
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, Checkbox, DataTable, Footer, Header, Input, Label, ProgressBar, Select, Static
 
@@ -199,12 +200,13 @@ class ScannerScreen(Screen[None]):
                 with Horizontal(id="scan-buttons"):
                     yield Button("▶ Start scan (Ctrl+R)", id="start", variant="success")
                     yield Button("Stop (Ctrl+X)", id="stop", variant="error", disabled=True)
-                yield Checkbox("Auto: nothing answers -> try other baud rates + functions", s.auto_sweep,
+                yield Checkbox("Auto: sweep all baud rates + functions", s.auto_sweep,
                                id="auto_sweep")
                 yield Static(f"Starts at the connection's baud rate + the function below, then "
                              f"{', '.join(map(str, AUTO_BAUDRATES))} baud x "
                              f"{', '.join(f'FC{f:02d}' for f in AUTO_FUNCTIONS)} (TCP: functions only). "
-                             "Stops at the first combination that finds a device.", classes="dim hint")
+                             "Runs every combination to find all devices - press Stop when you have them.",
+                             classes="dim hint")
                 yield Checkbox("Limit Unit ID range (off = all IDs 1-247)", s.limit_range, id="limit_range")
                 yield FormRow("Start Unit ID", Input(str(s.start_unit), type="integer", id="start_unit",
                                                      disabled=not s.limit_range))
@@ -366,8 +368,19 @@ class ScannerScreen(Screen[None]):
             errors = settings.validate()
         return settings, errors
 
-    def _notes(self, text: str, level: str = "info") -> None:
+    @property
+    def _page_gone(self) -> bool:
+        """True while the page (or the app) is being torn down: widgets may already be gone."""
         if not self.is_attached:
+            return True
+        try:
+            self.query_one("#scan-notes")
+        except NoMatches:
+            return True
+        return False
+
+    def _notes(self, text: str, level: str = "info") -> None:
+        if self._page_gone:
             return
         notes = self.query_one("#scan-notes", Static)
         notes.set_classes(f"msg-{level}" if level != "info" else "")
@@ -418,7 +431,7 @@ class ScannerScreen(Screen[None]):
         self._update_found_title()
 
     def _show_summary(self, s: ScanSummary | None) -> None:
-        if s is None or not self.is_attached:
+        if s is None or self._page_gone:
             return
         bar = self.query_one("#scan-progress", ProgressBar)
         bar.update(total=max(s.total, 1), progress=s.done)
@@ -440,7 +453,7 @@ class ScannerScreen(Screen[None]):
     # ------------------------------------------------------------------ callbacks from the scanner
     def _on_result(self, r: ScanResult) -> None:
         self.mu_app.scan_results.append(r)
-        if not self.is_attached:  # app quitting while the scan finishes
+        if self._page_gone:  # app quitting while the scan finishes
             return
         table = self.query_one("#scan-table", DataTable)
         table.add_row(*self._row(r))
@@ -511,7 +524,7 @@ class ScannerScreen(Screen[None]):
         what = f"Scanning {len(units)} Unit ID(s) ({units.start}-{units.stop - 1})" \
             + (f" on {len(hosts)} host(s)" if hosts else "")
         if len(steps) > 1:
-            what += (f", up to {len(steps)} baud/function combinations until a device answers"
+            what += (f", {len(steps)} baud/function combinations (all of them - Stop when you have your devices)"
                      f" (first: {steps[0].label() if steps[0].baudrate else ScanStep(cm.baudrate, steps[0].function).label()})")
         elif custom is not None:
             what += f" with {ScanStep(custom.baudrate, custom.function).label()}"
@@ -551,19 +564,24 @@ class ScannerScreen(Screen[None]):
         finally:
             self.scanner = None
             self._set_running(False)
-        if summary is None or not self.is_attached:
+        if summary is None or self._page_gone:
             await self._restore_baudrate()
             return
         self._show_summary(summary)
         level = "warn" if summary.notes or summary.stopped else "ok"
         lines = [f"{'Stopped' if summary.stopped else 'Finished'}: {summary.confirmed} confirmed, "
                  f"{summary.unverified} unverified, {summary.no_response} no response, {summary.errors} errors."]
-        if summary.found_step:
-            lines.append(f"Devices found with {summary.found_step}"
-                         + (f" (after {len(summary.tried)} combinations)." if len(summary.tried) > 1 else "."))
+        if summary.found_steps:
+            lines.append(f"Devices found with: {'; '.join(summary.found_steps)} "
+                         f"({len(summary.tried)} of {summary.steps_total} combinations scanned).")
         elif len(summary.tried) > 1:
             lines.append(f"Tried {len(summary.tried)} combinations: {', '.join(summary.tried)}.")
         lines += [f"⚠ {n}" for n in summary.notes]
+        bauds = sorted({r.baudrate for r in self.mu_app.scan_results if r.confirmed and r.baudrate})
+        if len(bauds) > 1:
+            level = "warn"
+            lines.append(f"⚠ Devices answer at different baud rates ({', '.join(map(str, bauds))}). The link goes back "
+                         f"to {self._restore_baud} baud; Change Unit ID switches to the selected device's baud rate.")
         if summary.confirmed:
             lines.append("A confirmed Unit ID means something answered at that address - "
                          "not necessarily a separate physical device.")
@@ -572,9 +590,18 @@ class ScannerScreen(Screen[None]):
         for n in summary.notes:
             self.mu_app.log_event(f"Scan note: {n}", "warn")
 
-        found_baud = next((r.baudrate for r in self.mu_app.scan_results if r.confirmed and r.baudrate), None)
-        if summary.confirmed and found_baud and found_baud != self._restore_baud:
-            self._offer_save_baud(found_baud)
+        if len(bauds) == 1 and bauds[0] != self._restore_baud:
+            # every device found uses one (other) baud rate: put the link there and offer to save it
+            try:
+                await self.mu_app.connection.set_baudrate(bauds[0])
+            except LinkError as exc:
+                self.mu_app.log_event(f"Could not switch to {bauds[0]} baud: {exc}", "warn")
+                await self._restore_baudrate()
+                return
+            self._offer_save_baud(bauds[0])
+            return
+        if summary.confirmed:
+            await self._restore_baudrate()
             return
         if not summary.confirmed:
             await self._restore_baudrate()
@@ -594,7 +621,7 @@ class ScannerScreen(Screen[None]):
             self.mu_app.log_event(f"Serial link back at {baud} baud")
         except LinkError as exc:
             self.mu_app.log_event(f"Could not restore {baud} baud: {exc}", "warn")
-        if self.is_attached:
+        if not self._page_gone:
             self._describe_connection()
 
     def _offer_save_baud(self, baud: int) -> None:
@@ -622,7 +649,7 @@ class ScannerScreen(Screen[None]):
         self.app.push_screen(ConfirmScreen(
             f"The device answered at [b]{baud} baud[/b] (saved setting: {saved.baudrate}).\n\n"
             f"The connection stays at {baud} baud for now, so you can change Unit IDs right away.\n"
-            f"Save {baud} baud as the MODBUS RTU default ({escape(new_summary(saved, baud))})?",
+            f"Save {baud} baud as the MODBUS RTU default?\nNew setting: {escape(new_summary(saved, baud))}",
             yes_label="Save"), answer)
 
     def _offer_custom(self, summary: ScanSummary, hosts: list[str]) -> None:
@@ -641,7 +668,7 @@ class ScannerScreen(Screen[None]):
                                               self.read_form()[0].function), answer)
 
     def _set_running(self, running: bool) -> None:
-        if not self.is_attached:  # page closed / app quitting while the scan ran
+        if self._page_gone:  # page closed / app quitting while the scan ran
             return
         self.query_one("#start", Button).disabled = running
         self.query_one("#stop", Button).disabled = not running
@@ -682,14 +709,32 @@ class ScannerScreen(Screen[None]):
             return
         found = self.query_one("#found-table", DataTable)
         table = self.query_one("#scan-table", DataTable)
-        unit = None
+        selected: ScanResult | None = None
         if table.has_focus and 0 <= table.cursor_row < len(self.mu_app.scan_results):
-            r = self.mu_app.scan_results[table.cursor_row]
-            unit = r.unit if r.unit >= 0 else None
+            selected = self.mu_app.scan_results[table.cursor_row]
         else:
             devices = self.found_results()
             if devices and 0 <= found.cursor_row < len(devices):
-                unit = devices[found.cursor_row].unit
+                selected = devices[found.cursor_row]
+        unit = selected.unit if selected is not None and selected.unit >= 0 else None
+        baud = selected.baudrate if selected is not None else None
+        cm = self.mu_app.connection
+        if baud and cm.baudrate is not None and cm.baudrate != baud and not selected.host:
+            self.run_worker(self._switch_then_change_id(baud, unit), group="connection", exclusive=True)
+            return
+        self.app.push_screen(UnitIdScreen(unit))
+
+    async def _switch_then_change_id(self, baud: int, unit: int | None) -> None:
+        """The selected device answered at another baud rate: switch the live link, then open F9."""
+        from .unit_id import UnitIdScreen
+
+        try:
+            await self.mu_app.connection.set_baudrate(baud)
+        except LinkError as exc:
+            self.notify(f"Cannot switch to {baud} baud: {exc}", severity="error")
+            return
+        self.mu_app.log_event(f"Link switched to {baud} baud for Unit ID {unit}")
+        self._describe_connection()
         self.app.push_screen(UnitIdScreen(unit))
 
     def on_button_pressed(self, event: Button.Pressed) -> None:

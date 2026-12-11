@@ -77,7 +77,8 @@ Use at least one device with a known Unit ID and baud rate.
 - [ ] 4.4 Scan 1-247, standard strategy → the device is CONFIRMED at its ID; nothing else confirmed (single device).
 - [ ] 4.5 Two or more devices on the bus → all found; response times plausible.
 - [ ] 4.6 Wrong parity → no CONFIRMED IDs; CRC/UNVERIFIED notes suggest checking settings.
-- [ ] 4.6a Auto sweep: set the device to 19200 (or 4800 / 115200), keep the app at 9600, scan with *Auto* on → found at step "19200 baud, FC03"; the save-baud dialog appears; Change Unit ID works without reconnecting.
+- [ ] 4.6a Auto sweep: set the device to 19200 (or 4800 / 115200), keep the app at 9600, scan with *Auto* on → found at step "19200 baud, FC03"; the scan keeps going through all steps (or press Stop); the save-baud dialog appears; Change Unit ID works without reconnecting.
+- [ ] 4.6e Two devices with different IDs (and, if possible, different baud rates) → both appear in *Responded devices*; the scan does not stop by itself; Change Unit ID on each works (link switches baud rate).
 - [ ] 4.6b Auto sweep, device at a baud rate outside the list (e.g. 38400) → all 16 steps run, link goes back to 9600, the custom dialog appears; entering 38400 finds the device.
 - [ ] 4.6c Device that only supports FC04 (input registers) → found at "9600 baud, FC04" (or FC03 exception counts as found).
 - [ ] 4.6d Stop (Ctrl+X) in the middle of the sweep → stops; the link returns to the original baud rate.

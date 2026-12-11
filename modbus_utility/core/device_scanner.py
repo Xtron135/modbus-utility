@@ -15,10 +15,12 @@ Automatic sweep
 ---------------
 ``build_steps`` turns the settings into an ordered list of (baud rate, function)
 combinations. The first step is the configured baud rate (9600 by default) with
-the configured function (FC03 by default). Only when a whole step finds no
-confirmed device does the scanner move on to the next combination: the other
-read functions (FC03, FC04, FC01, FC02) at every baud rate in
-``AUTO_BAUDRATES``. The sweep stops after the first step that confirms a device.
+the configured function (FC03 by default), then every other combination: the
+read functions (FC03, FC04, FC01, FC02) at every baud rate in ``AUTO_BAUDRATES``.
+The sweep does NOT stop when a device is found - a bus can hold several devices
+at different Unit IDs (and even baud rates); the user stops it when satisfied.
+A Unit ID already confirmed at a baud rate is not asked again at that baud rate
+(it answered; another function would only find the same device).
 Baud rates only apply to Modbus RTU; Modbus TCP sweeps the functions only.
 Parity / data / stop bits are never changed.
 
@@ -132,7 +134,7 @@ class ScanSummary:
     steps_total: int = 1
     steps_done: int = 0
     step: str = ""        # label of the combination being scanned
-    found_step: str = ""  # label of the combination that confirmed a device ("" = none)
+    found_steps: list[str] = field(default_factory=list)  # combinations that confirmed devices
     tried: list[str] = field(default_factory=list)  # labels of every combination scanned
 
 
@@ -200,7 +202,7 @@ class DeviceScanner:
         try:
             await self._sweep(client, host, units, steps, set_baudrate)
             if not self._stop.is_set():
-                self.summary.total = self.summary.done  # later steps were not needed / not possible
+                self.summary.total = self.summary.done  # link failure: later steps were not possible
         finally:
             self._finish()
         return self.summary
@@ -231,7 +233,7 @@ class DeviceScanner:
                     client = ModbusClient(link, "tcp", self.settings.timeout)
                     done_before = self.summary.done
                     await self._sweep(client, settings.summary(), units, steps, None)
-                    # a host that answered early skips its remaining steps: keep the bar honest
+                    # a host whose link failed skips its remaining steps: keep the bar honest
                     skipped = len(units) * len(steps) - (self.summary.done - done_before)
                     if skipped > 0 and not self._stop.is_set():
                         self.summary.total -= skipped
@@ -252,8 +254,9 @@ class DeviceScanner:
 
     async def _sweep(self, client: ModbusClient, host: str, units: range, steps: list[ScanStep],
                      set_baudrate: BaudSetter | None) -> None:
-        """Scan ``units`` once per step until a step confirms a device (or the link fails)."""
+        """Scan ``units`` once per step (all steps, until stopped or the link fails)."""
         s = self.summary
+        known: set[tuple[int | None, int]] = set()  # (baud rate, unit) already confirmed
         for index, step in enumerate(steps):
             if self._stop.is_set():
                 return
@@ -274,7 +277,8 @@ class DeviceScanner:
             s.steps_done = index
             self.on_step(s)
             confirmed_before, done_before = s.confirmed, s.done
-            ok = await self._scan_units(client, host, units)
+            ok = await self._scan_units(client, host, units,
+                                        skip={u for b, u in known if b == self._baudrate})
             if self._stop.is_set() and s.done - done_before < len(units):
                 s.tried.append(f"{s.step} (stopped)")
                 return
@@ -283,8 +287,9 @@ class DeviceScanner:
             if not ok:
                 return
             if s.confirmed > confirmed_before:
-                s.found_step = s.step
-                return
+                s.found_steps.append(s.step)
+            known.update((r.baudrate, r.unit) for r in self.results
+                         if r.confirmed and r.host == host and r.unit >= 0)
 
     def _finish(self) -> None:
         self.summary.stopped = self._stop.is_set() and self.summary.done < self.summary.total
@@ -307,12 +312,16 @@ class DeviceScanner:
         self.on_result(result)
         self.on_progress(s)
 
-    async def _scan_units(self, client: ModbusClient, host: str, units: range) -> bool:
+    async def _scan_units(self, client: ModbusClient, host: str, units: range,
+                          skip: set[int] | frozenset[int] = frozenset()) -> bool:
         """Scan one step. Returns False when the link failed (nothing more can be scanned)."""
         cfg = self.settings
         for index, unit in enumerate(units):
             if self._stop.is_set():
                 return True
+            if unit in skip:  # already confirmed at this baud rate in an earlier step
+                self.summary.done += 1
+                continue
             result = await self._probe(client, host, unit)
             self._record(result)
             if result.status == ERROR:

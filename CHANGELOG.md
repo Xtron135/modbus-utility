@@ -8,14 +8,16 @@ Dependency changes MUST be recorded in the "Dependencies" section of each releas
 
 ### Added
 - **Automatic sweep** (on by default, *Auto* checkbox): the scan starts at the connection's
-  baud rate (9600 by default) with FC03. If no device is confirmed, it automatically tries
-  every other combination: 9600 / 4800 / 19200 / 115200 baud x FC03 / FC04 / FC01 / FC02
-  (Modbus TCP: functions only). It stops at the first combination that finds a device.
-  Parity / data bits / stop bits are not changed.
-- Baud rates are switched on the open serial port (no reconnect). When devices answer at
-  another baud rate, the link stays there (so Change Unit ID works right away) and the app
-  asks whether to save that baud rate as the MODBUS RTU default. When nothing is found, the
-  original baud rate is restored.
+  baud rate (9600 by default) with FC03, then automatically tries every other combination:
+  9600 / 4800 / 19200 / 115200 baud x FC03 / FC04 / FC01 / FC02 (Modbus TCP: functions only).
+  It does **not** stop when a device is found, so every device on the bus is found whatever
+  its Unit ID; press Stop when done. IDs already confirmed at a baud rate are skipped in the
+  later steps at that baud rate. Parity / data bits / stop bits are not changed.
+- Baud rates are switched on the open serial port (no reconnect). When all devices answer at
+  one other baud rate, the link moves there (so Change Unit ID works right away) and the app
+  asks whether to save that baud rate as the MODBUS RTU default. Devices at several baud
+  rates: Change Unit ID switches the link to the selected device's baud rate. When nothing
+  is found, the original baud rate is restored.
 - When the whole sweep finds nothing, a dialog offers one more scan with a **custom baud
   rate and function** (optional, Esc skips it).
 - Result tables and CSV export show the baud rate; the progress line shows the current

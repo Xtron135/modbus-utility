@@ -25,7 +25,7 @@ def export_csv(results: list[ScanResult], summary: ScanSummary, directory: Path,
                     f"stopped={summary.stopped} duration_s={summary.duration_s:.1f}"])
         if summary.tried:
             w.writerow([f"# combinations tried: {'; '.join(summary.tried)}"
-                        + (f" - devices found with {summary.found_step}" if summary.found_step else "")])
+                        + (f" - devices found with {'; '.join(summary.found_steps)}" if summary.found_steps else "")])
         for note in summary.notes:
             w.writerow([f"# note: {note}"])
         w.writerow(COLUMNS)

@@ -82,6 +82,19 @@ class EstimateTests(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_DEPS, "needs the project venv")
 class TcpScanTests(unittest.IsolatedAsyncioTestCase):
+    async def test_tcp_sweeps_functions_only(self) -> None:
+        from fakes import fake_tcp_device
+
+        from modbus_utility.core.device_scanner import DeviceScanner
+
+        async with fake_tcp_device(units=(2,)) as port:
+            summary = await DeviceScanner(ScanSettings(start_unit=1, end_unit=3, limit_range=True, timeout=0.08,
+                                                       retries=0, delay=0)).scan_hosts(["127.0.0.1"],
+                                                                                       TcpSettings(port=port))
+        self.assertEqual(summary.tried, ["FC03", "FC04", "FC01", "FC02"])
+        self.assertEqual(summary.confirmed, 1, "unit 2 is not asked again with the other functions")
+        self.assertEqual(summary.done, summary.total)
+
     async def test_listed_units_and_device_id(self) -> None:
         from fakes import fake_tcp_device
 
@@ -90,7 +103,7 @@ class TcpScanTests(unittest.IsolatedAsyncioTestCase):
         seen = []
         progress = []
         async with fake_tcp_device(units=(2, 7), device_id={0: b"ACME", 1: b"PM-100"}) as port:
-            scanner = DeviceScanner(ScanSettings(start_unit=1, end_unit=8, limit_range=True, timeout=0.08, retries=1,
+            scanner = DeviceScanner(ScanSettings(start_unit=1, end_unit=8, limit_range=True, auto_sweep=False, timeout=0.08, retries=1,
                                                  delay=0, read_device_id=True),
                                     on_result=seen.append, on_progress=lambda s: progress.append(s.done))
             summary = await scanner.scan_hosts(["127.0.0.1"], TcpSettings(port=port))
@@ -108,7 +121,7 @@ class TcpScanTests(unittest.IsolatedAsyncioTestCase):
         from modbus_utility.core.device_scanner import DeviceScanner
 
         async with fake_tcp_device(mode="all") as port:
-            summary = await DeviceScanner(ScanSettings(start_unit=1, end_unit=10, limit_range=True, timeout=0.1, delay=0)) \
+            summary = await DeviceScanner(ScanSettings(start_unit=1, end_unit=10, limit_range=True, auto_sweep=False, timeout=0.1, delay=0)) \
                 .scan_hosts(["127.0.0.1"], TcpSettings(port=port))
         self.assertEqual(summary.confirmed, 10)
         self.assertTrue(any("ONE device" in n and "identical" in n for n in summary.notes), summary.notes)
@@ -120,7 +133,7 @@ class TcpScanTests(unittest.IsolatedAsyncioTestCase):
 
         results = []
         async with fake_tcp_device(units=(3,), mode="gateway") as port:
-            summary = await DeviceScanner(ScanSettings(start_unit=1, end_unit=4, limit_range=True, timeout=0.1, retries=0, delay=0),
+            summary = await DeviceScanner(ScanSettings(start_unit=1, end_unit=4, limit_range=True, auto_sweep=False, timeout=0.1, retries=0, delay=0),
                                           on_result=results.append).scan_hosts(["127.0.0.1"], TcpSettings(port=port))
         self.assertEqual(summary.confirmed, 1)
         self.assertEqual(results[0].status, NO_RESPONSE)
@@ -134,7 +147,7 @@ class TcpScanTests(unittest.IsolatedAsyncioTestCase):
 
         results = []
         async with fake_tcp_device(units=(1,)) as port:
-            scanner = DeviceScanner(ScanSettings(start_unit=1, end_unit=3, limit_range=True, timeout=0.08, retries=0, delay=0),
+            scanner = DeviceScanner(ScanSettings(start_unit=1, end_unit=3, limit_range=True, auto_sweep=False, timeout=0.08, retries=0, delay=0),
                                     on_result=results.append)
             # 127.0.0.2 is loopback too on Linux but nothing listens on that port there? Use a refused port instead.
             summary = await scanner.scan_hosts(["127.0.0.1", "localhost"], TcpSettings(port=port, connect_timeout=1))
@@ -145,7 +158,7 @@ class TcpScanTests(unittest.IsolatedAsyncioTestCase):
                 raise LinkError(f"connection to {settings.summary()} refused")
 
             results2 = []
-            s2 = await DeviceScanner(ScanSettings(start_unit=1, end_unit=3, limit_range=True, timeout=0.08, retries=0, delay=0),
+            s2 = await DeviceScanner(ScanSettings(start_unit=1, end_unit=3, limit_range=True, auto_sweep=False, timeout=0.08, retries=0, delay=0),
                                      on_result=results2.append).scan_hosts(["10.9.9.9"], TcpSettings(port=port),
                                                                            connect=refuse)
         self.assertEqual(summary.done, 6)
@@ -160,7 +173,7 @@ class TcpScanTests(unittest.IsolatedAsyncioTestCase):
         from modbus_utility.core.device_scanner import DeviceScanner
 
         async with fake_tcp_device(units=()) as port:
-            scanner = DeviceScanner(ScanSettings(start_unit=1, end_unit=247, limit_range=True, timeout=0.05, retries=0, delay=0))
+            scanner = DeviceScanner(ScanSettings(start_unit=1, end_unit=247, limit_range=True, auto_sweep=False, timeout=0.05, retries=0, delay=0))
             scanner.on_result = lambda r: scanner.stop() if r.unit == 3 else None
             summary = await scanner.scan_hosts(["127.0.0.1"], TcpSettings(port=port))
         self.assertTrue(summary.stopped)
@@ -177,7 +190,7 @@ class TcpScanTests(unittest.IsolatedAsyncioTestCase):
         async with modbus_tcp_server() as port:
             await cm.connect(M.MODBUS_TCP, TcpSettings(host="127.0.0.1", port=port))
             results = []
-            summary = await DeviceScanner(ScanSettings(start_unit=16, end_unit=18, limit_range=True, timeout=0.2, delay=0),
+            summary = await DeviceScanner(ScanSettings(start_unit=16, end_unit=18, limit_range=True, auto_sweep=False, timeout=0.2, delay=0),
                                           on_result=results.append).scan_client(cm.modbus)
             await cm.disconnect()
         # pymodbus answers 17 with data; for unknown IDs it returns exception 04 (server failure)
@@ -347,47 +360,47 @@ class AutoSweepTests(unittest.IsolatedAsyncioTestCase):
                                             set_baudrate=self.cm.set_baudrate)
         return scanner, summary, steps_seen
 
-    async def test_found_at_first_step(self) -> None:
-        scanner, summary, steps = await self.scan(self.settings())
-        self.assertEqual(steps, ["9600 baud, FC03"])
-        self.assertEqual(summary.found_step, "9600 baud, FC03")
-        self.assertEqual(summary.confirmed, 3)
-        self.assertEqual(summary.total, 20)  # the other 15 combinations were not needed
-        self.assertEqual({r.baudrate for r in scanner.results}, {9600})
-
-    async def test_finds_device_at_other_baud_and_function(self) -> None:
-        for dev in self.bus.devices:
-            dev.baudrate = 19200
-        self.bus.devices[0].silent_functions = frozenset({3})  # unit 1 ignores FC03
-        for dev in self.bus.devices[1:]:
-            dev.baudrate = 4800
-        # units 5 + 17 at 4800 (FC03), unit 1 at 19200 only on FC04: the sweep stops at 4800/FC03
-        scanner, summary, steps = await self.scan(self.settings())
-        self.assertEqual(steps, ["9600 baud, FC03", "4800 baud, FC03"])
-        self.assertEqual(summary.found_step, "4800 baud, FC03")
-        self.assertEqual(sorted(r.unit for r in scanner.results if r.confirmed), [5, 17])
-        self.assertEqual(self.cm.baudrate, 4800, "the link stays at the baud rate that found devices")
-        self.assertIn("4800", self.cm.link.description)
-        self.assertEqual(self.serial.baudrate, 9600, "the caller's settings object is not modified")
+    async def test_keeps_scanning_after_devices_are_found(self) -> None:
+        scanner, summary, steps = await self.scan(self.settings(end_unit=6))
+        self.assertEqual(len(steps), 16, "the sweep does not stop at the first hit")
+        self.assertEqual(summary.found_steps, ["9600 baud, FC03"])
+        self.assertEqual(sorted(r.unit for r in scanner.results if r.confirmed), [1, 5])  # no duplicates
+        self.assertEqual(summary.total, 6 * 16)
         self.assertEqual(summary.done, summary.total)
-        self.assertEqual(summary.total, 40)
+        self.assertFalse(summary.stopped)
+        # IDs 1 and 5 were not asked again at 9600 with FC04/01/02
+        again = [r for r in scanner.results if r.unit in (1, 5) and r.baudrate == 9600 and r.function != 3]
+        self.assertEqual(again, [])
+        self.assertEqual(len(scanner.results), 6 * 16 - 2 * 3)
+
+    async def test_finds_devices_at_several_bauds_and_functions(self) -> None:
+        meter, secure, vendor = self.bus.devices
+        meter.baudrate, meter.silent_functions = 19200, frozenset({3})  # unit 1 ignores FC03
+        secure.baudrate = 4800
+        vendor.baudrate, vendor.unit = 4800, 6
+        scanner, summary, steps = await self.scan(self.settings(end_unit=6))
+        self.assertEqual(len(steps), 16)
+        self.assertEqual(summary.found_steps, ["4800 baud, FC03", "19200 baud, FC04"])
+        self.assertEqual(sorted((r.unit, r.baudrate, r.function) for r in scanner.results if r.confirmed),
+                         [(1, 19200, 4), (5, 4800, 3), (6, 4800, 3)])
+        self.assertEqual(self.serial.baudrate, 9600, "the caller's settings object is not modified")
+        self.assertEqual(self.cm.baudrate, 115200, "the core leaves the link at the last step (the UI restores)")
+        self.assertIn("115200", self.cm.link.description)
 
     async def test_function_sweep(self) -> None:
         dev = self.bus.devices[0]
         dev.baudrate = 115200
         dev.silent_functions = frozenset({3})
         self.bus.devices[1:] = []
-        scanner, summary, steps = await self.scan(self.settings())
-        self.assertEqual(len(steps), 8)  # 4 x FC03, then 9600/4800/19200/115200 x FC04
-        self.assertEqual(summary.found_step, "115200 baud, FC04")
+        scanner, summary, steps = await self.scan(self.settings(end_unit=3))
+        self.assertEqual(summary.found_steps, ["115200 baud, FC04"])
         self.assertEqual([(r.unit, r.function, r.baudrate) for r in scanner.results if r.confirmed], [(1, 4, 115200)])
-        self.assertEqual(self.cm.modbus.baudrate, 115200)
 
     async def test_nothing_found_tries_everything(self) -> None:
         self.bus.devices[:] = []
         scanner, summary, steps = await self.scan(self.settings(start_unit=1, end_unit=2))
         self.assertEqual(len(steps), 16)
-        self.assertEqual(summary.found_step, "")
+        self.assertEqual(summary.found_steps, [])
         self.assertEqual(len(summary.tried), 16)
         self.assertEqual(summary.done, 32)
         self.assertFalse(summary.stopped)
