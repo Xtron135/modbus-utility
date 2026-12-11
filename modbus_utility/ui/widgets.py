@@ -177,8 +177,10 @@ to open its configuration page. Settings are saved per mode and restored on
 the next start.
 
 ## Scanner (F3)
-Connect in MODBUS RTU or MODBUS TCP first (or enter a TCP host list), set the
-Unit ID range and press **Ctrl+R**. **Ctrl+X** stops, **Ctrl+E** exports CSV.
+Pick MODBUS RTU or TCP and press **F8** to connect (or enter a TCP host list),
+set the Unit ID range and press **Ctrl+R**. **Ctrl+X** stops, **Ctrl+E** exports CSV.
+The right side shows *All scanned IDs* and *Responded devices*; **Ctrl+U**
+changes the Unit ID of the selected device.
 CONFIRMED = valid reply or Modbus exception; UNVERIFIED = garbled/CRC/wrong-unit
 reply. A confirmed ID is not proof of a separate physical device.
 

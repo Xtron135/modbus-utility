@@ -137,6 +137,10 @@ class ModbusUtilityApp(App[int]):
         if change.state is ConnectionState.LOST:
             self.notify(f"Connection lost: {change.message}", severity="error", timeout=8)
         self.refresh_status()
+        for screen in self.screen_stack:
+            hook = getattr(screen, "connection_changed", None)
+            if hook is not None:
+                hook()
 
     def _on_traffic(self, record: TrafficRecord) -> None:
         self.traffic.append(record)

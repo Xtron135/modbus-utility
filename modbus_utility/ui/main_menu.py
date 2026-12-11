@@ -10,7 +10,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.screen import Screen
-from textual.widgets import Footer, Header, OptionList, Static
+from textual.widgets import Button, Footer, Header, OptionList, Static
 from textual.widgets.option_list import Option
 
 from ..core.modes import CommunicationMode
@@ -49,7 +49,17 @@ class MainMenuScreen(Screen[None]):
                     *[Option(f" {m.info.number}.  {m.title}", id=m.key) for m in CommunicationMode],
                     id="mode-list",
                 )
-            yield Static(id="mode-details")
+            with Vertical(id="menu-right"):
+                with Vertical(id="main-tools") as tools:
+                    tools.border_title = "Main tools"
+                    yield Button("▶  SCAN DEVICES  (F3)", id="tool-scan", variant="success", classes="big-tool")
+                    yield Button("▶  CHANGE UNIT ID  (F9)", id="tool-unit-id", variant="warning",
+                                 classes="big-tool")
+                    with Horizontal(id="more-tools"):
+                        yield Button("Raw terminal (F4)", id="tool-raw")
+                        yield Button("Profiles (F6)", id="tool-profiles")
+                        yield Button("HEX builder (F7)", id="tool-builder")
+                yield Static(id="mode-details")
         yield EventLog(id="event-log")
         yield Footer()
 
@@ -90,13 +100,9 @@ class MainMenuScreen(Screen[None]):
         details.append("Saved configuration: ", style="dim")
         details.append(f"{settings.summary() if settings else 'none yet (defaults)'}\n\n")
         details.append("Enter / F2", style="bold cyan")
-        details.append(" configure and connect (F8)\n\nTools for this mode:\n")
-        tools = ([("F3", "scan Unit IDs"), ("F9", "change a Unit ID"), ("F7", "HEX command builder")]
-                 if mode.is_modbus else [("F4", "raw terminal"), ("F7", "HEX command builder")])
-        tools.append(("F6", "device profiles"))
-        for key, label in tools:
-            details.append(f"  {key}", style="bold cyan")
-            details.append(f"  {label}\n")
+        details.append(" configure and connect (F8)\n")
+        details.append("Main tools: ", style="dim")
+        details.append("Scan devices (F3) and Change Unit ID (F9) for Modbus; Raw terminal (F4) for raw modes.\n")
         if app.simulate:
             details.append("\nSIMULATION MODE: connections go to virtual devices.", style="bold yellow")
         self.query_one("#mode-details", Static).update(details)
@@ -108,6 +114,13 @@ class MainMenuScreen(Screen[None]):
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         self.mu_app.open_configuration(CommunicationMode.from_key(str(event.option.id)))
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        app = self.mu_app
+        action = {"tool-scan": app.action_scan, "tool-unit-id": app.action_unit_id, "tool-raw": app.action_raw,
+                  "tool-profiles": app.action_profiles, "tool-builder": app.action_builder}.get(event.button.id or "")
+        if action is not None:
+            action()
 
     def action_pick(self, number: int) -> None:
         mode_list = self.query_one("#mode-list", OptionList)

@@ -10,7 +10,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, VerticalScroll
 from textual.screen import Screen
-from textual.widgets import Button, Footer, Header, Input, Label, Select, Static
+from textual.widgets import Button, Collapsible, Footer, Header, Input, Label, Select, Static
 
 from ..config.settings import (
     BAUD_RATES,
@@ -107,15 +107,23 @@ class ConfigurationScreen(Screen[None]):
                 yield Button("Profiles (Ctrl+P)", id="profiles")
                 yield Button("Defaults", id="defaults")
                 yield Button("Back (Esc)", id="back")
+            with Horizontal(id="tool-buttons"):
+                if self.mode.is_modbus:
+                    yield Button("▶ Scan devices (F3)", id="go-scan", variant="success")
+                    yield Button("▶ Change Unit ID (F9)", id="go-unit-id", variant="warning")
+                else:
+                    yield Button("▶ Raw terminal (F4)", id="go-raw", variant="success")
             if self.mode.is_modbus:
-                yield from self._compose_test()
+                with Collapsible(title="Quick test read (optional, Ctrl+T) - read one Unit ID",
+                                 collapsed=True, id="test-panel"):
+                    yield from self._compose_test()
         yield TrafficMonitor(id="traffic")
         yield Footer()
 
     def _compose_test(self) -> ComposeResult:
         unit_hint = "1-247" if self.mode is CommunicationMode.MODBUS_RTU else "0-255"
-        yield Static("[b]Connection test[/b] - read registers to confirm a device answers "
-                     "(read-only, nothing is written)", classes="section-title")
+        yield Static("Reads registers from one Unit ID to confirm a device answers (read-only). "
+                     "To find devices, use the scanner (F3).", classes="dim")
         with Horizontal(id="test-row"):
             yield Label("Unit ID")
             yield Input("1", id="test-unit", type="integer", placeholder=unit_hint)
@@ -280,6 +288,7 @@ class ConfigurationScreen(Screen[None]):
 
     def action_test_read(self) -> None:
         if self.mode.is_modbus:
+            self.query_one("#test-panel", Collapsible).collapsed = False
             self.run_worker(self._test_read(), group="test-read", exclusive=True)
 
     async def _connect(self) -> None:
@@ -297,8 +306,8 @@ class ConfigurationScreen(Screen[None]):
         if await self.mu_app.connect_mode(self.mode, settings):
             msg = "Connected."
             if self.mode.is_serial:
-                msg += " Port is open - use the test read to confirm a device replies." if self.mode.is_modbus \
-                    else " Port is open."
+                msg += " Port is open - scan (F3) to find the devices on the bus." if self.mode.is_modbus \
+                    else " Port is open - open the raw terminal (F4)."
             self._message(msg, "ok")
         else:
             self._message(f"Connect failed: {self.mu_app.connection.last_error}", "error")
@@ -340,7 +349,9 @@ class ConfigurationScreen(Screen[None]):
         actions = {"save": self.action_save, "defaults": self.action_defaults,
                    "back": self.action_back, "rescan": self.action_refresh,
                    "connect": self.action_connect, "test": self.action_test_read,
-                   "disconnect": self.app.action_disconnect, "profiles": self.action_profiles}
+                   "disconnect": self.app.action_disconnect, "profiles": self.action_profiles,
+                   "go-scan": self.app.action_scan, "go-unit-id": self.app.action_unit_id,
+                   "go-raw": self.app.action_raw}
         handler = actions.get(event.button.id or "")
         if handler:
             handler()
