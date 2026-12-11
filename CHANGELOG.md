@@ -4,6 +4,20 @@ All notable changes to Modbus Utility are documented here.
 Dependency changes MUST be recorded in the "Dependencies" section of each release
 (see docs/DEPENDENCY_MANAGEMENT.md).
 
+## [0.9.1] - 2026-12-11 - Compact scanner page
+
+### Changed
+- Scanner page fits a normal terminal window (tested at 120x38) without going fullscreen:
+  - Left panel buttons, inputs, dropdowns and checkboxes use the compact 1-line style;
+    shorter button labels (e.g. `Connect F8`, `Start scan ^R`). Disconnect is no longer cut off.
+  - *All scanned IDs* table: Device info / Details / Error merged into one *Details / error*
+    column and Target moved to the end, so nothing important is cut off. The table gets
+    3/5 of the width, *Responded devices* 2/5.
+  - Smaller traffic monitor and notes area.
+
+### Dependencies
+- No changes.
+
 ## [0.9.0] - 2026-12-11 - Automatic scan (baud rate + function sweep)
 
 ### Added

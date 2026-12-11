@@ -82,7 +82,7 @@ def new_summary(saved: SerialSettings, baud: int) -> str:
 class FormRow(Horizontal):
     DEFAULT_CSS = """
     FormRow { height: auto; }
-    FormRow > Label { width: 16; padding: 1 1 0 0; text-align: right; }
+    FormRow > Label { width: 15; padding: 0 1 0 0; text-align: right; }
     FormRow > Input, FormRow > Select { width: 1fr; }
     """
 
@@ -190,44 +190,42 @@ class ScannerScreen(Screen[None]):
             with VerticalScroll(id="scan-form"):
                 yield Static("[b]1. Connection[/b]", classes="section-title")
                 yield FormRow("Mode", Select([(m.title, m.key) for m in MODBUS_MODES],
-                                             value=self._default_mode().key, allow_blank=False, id="scan-mode"))
+                                             value=self._default_mode().key, allow_blank=False, id="scan-mode", compact=True))
                 yield Static("", id="conn-summary", classes="hint")
                 with Horizontal(id="conn-buttons"):
-                    yield Button("Connect (F8)", id="connect", variant="success")
-                    yield Button("Settings (F2)", id="settings")
-                    yield Button("Disconnect", id="disconnect", variant="error")
+                    yield Button("Connect F8", id="connect", variant="success", compact=True)
+                    yield Button("Settings F2", id="settings", compact=True)
+                    yield Button("Disconnect", id="disconnect", variant="error", compact=True)
                 yield Static("[b]2. Scan[/b] (read-only requests, automatic)", classes="section-title")
                 with Horizontal(id="scan-buttons"):
-                    yield Button("▶ Start scan (Ctrl+R)", id="start", variant="success")
-                    yield Button("Stop (Ctrl+X)", id="stop", variant="error", disabled=True)
-                yield Checkbox("Auto: sweep all baud rates + functions", s.auto_sweep,
-                               id="auto_sweep")
-                yield Static(f"Starts at the connection's baud rate + the function below, then "
-                             f"{', '.join(map(str, AUTO_BAUDRATES))} baud x "
-                             f"{', '.join(f'FC{f:02d}' for f in AUTO_FUNCTIONS)} (TCP: functions only). "
-                             "Runs every combination to find all devices - press Stop when you have them.",
+                    yield Button("▶ Start scan ^R", id="start", variant="success", compact=True)
+                    yield Button("■ Stop ^X", id="stop", variant="error", disabled=True, compact=True)
+                yield Checkbox("Auto sweep baud rates + functions", s.auto_sweep,
+                               id="auto_sweep", compact=True)
+                yield Static(f"Current baud + first FC, then {'/'.join(map(str, AUTO_BAUDRATES))} x "
+                             f"FC{'/'.join(f'{f:02d}' for f in AUTO_FUNCTIONS)}. Runs all - Stop when done.",
                              classes="dim hint")
-                yield Checkbox("Limit Unit ID range (off = all IDs 1-247)", s.limit_range, id="limit_range")
+                yield Checkbox("Limit ID range (off = all 1-247)", s.limit_range, id="limit_range", compact=True)
                 yield FormRow("Start Unit ID", Input(str(s.start_unit), type="integer", id="start_unit",
-                                                     disabled=not s.limit_range))
+                                                     disabled=not s.limit_range, compact=True))
                 yield FormRow("End Unit ID", Input(str(s.end_unit), type="integer", id="end_unit",
-                                                   disabled=not s.limit_range))
+                                                   disabled=not s.limit_range, compact=True))
                 with Horizontal(id="scan-buttons2"):
-                    yield Button("Export CSV (Ctrl+E)", id="export")
-                    yield Button("Back (Esc)", id="back")
+                    yield Button("Export CSV ^E", id="export", compact=True)
+                    yield Button("Back Esc", id="back", compact=True)
                 yield Static("[b]3. Advanced[/b] (defaults are fine for most devices)", classes="section-title")
                 yield FormRow("First function", Select(FUNCTION_OPTIONS, value=s.function, allow_blank=False,
-                                                       id="function"))
-                yield FormRow("Register addr", Input(str(s.address), type="integer", id="address"))
-                yield FormRow("Count", Input(str(s.count), type="integer", id="count"))
-                yield FormRow("Timeout (ms)", Input(f"{s.timeout * 1000:g}", type="number", id="timeout"))
-                yield FormRow("Retries", Input(str(s.retries), type="integer", id="retries"))
+                                                       id="function", compact=True))
+                yield FormRow("Register addr", Input(str(s.address), type="integer", id="address", compact=True))
+                yield FormRow("Count", Input(str(s.count), type="integer", id="count", compact=True))
+                yield FormRow("Timeout (ms)", Input(f"{s.timeout * 1000:g}", type="number", id="timeout", compact=True))
+                yield FormRow("Retries", Input(str(s.retries), type="integer", id="retries", compact=True))
                 yield FormRow("Strategy", Select([(v, k) for k, v in SCAN_STRATEGIES.items()],
-                                                 value=s.strategy, allow_blank=False, id="strategy"))
-                yield FormRow("Delay (ms)", Input(f"{s.delay * 1000:g}", type="number", id="delay"))
-                yield Checkbox("Read device identification (FC43)", s.read_device_id, id="read_device_id")
+                                                 value=s.strategy, allow_blank=False, id="strategy", compact=True))
+                yield FormRow("Delay (ms)", Input(f"{s.delay * 1000:g}", type="number", id="delay", compact=True))
+                yield Checkbox("Read device identification (FC43)", s.read_device_id, id="read_device_id", compact=True)
                 yield FormRow("TCP hosts", Input(s.tcp_hosts, id="tcp_hosts",
-                                                  placeholder="blank = connected device"))
+                                                  placeholder="blank = connected device", compact=True))
                 yield Static("Multiple hosts: 192.168.1.10, 192.168.1.20-30, 10.0.0.0/28 "
                              "(uses the MODBUS TCP port/timeouts)", classes="dim hint")
             with Vertical(id="scan-results"):
@@ -239,7 +237,7 @@ class ScannerScreen(Screen[None]):
                         yield DataTable(id="scan-table", zebra_stripes=True, cursor_type="row")
                     with Vertical(id="found-pane"):
                         yield DataTable(id="found-table", zebra_stripes=True, cursor_type="row")
-                        yield Button("Change Unit ID (Ctrl+U)", id="change-id", variant="warning")
+                        yield Button("Change Unit ID (Ctrl+U)", id="change-id", variant="warning", compact=True)
                 yield Static("", id="scan-notes")
         yield TrafficMonitor(id="traffic")
         yield Footer()
@@ -247,7 +245,7 @@ class ScannerScreen(Screen[None]):
     def on_mount(self) -> None:
         self.sub_title = "Modbus device scanner"
         table = self.query_one("#scan-table", DataTable)
-        table.add_columns("Target", "Unit", "Status", "ms", "Baud", "FC", "Tries", "Device info", "Details", "Error")
+        table.add_columns("Unit", "Status", "ms", "Baud", "FC", "Tries", "Details / error", "Target")
         found = self.query_one("#found-table", DataTable)
         found.add_columns("Unit", "Status", "Baud/FC", "ms", "Device info", "Target")
         self.query_one("#all-pane").border_title = "All scanned IDs"
@@ -387,17 +385,16 @@ class ScannerScreen(Screen[None]):
         notes.update(text)
 
     def _row(self, r: ScanResult) -> tuple:
+        info = " | ".join(x for x in (r.device_info, r.details, r.error) if x)
         return (
-            r.host or "-",
             "" if r.unit < 0 else str(r.unit),
             Text(r.status.upper(), style=STATUS_STYLE.get(r.status, "")),
             "" if r.elapsed_ms is None else f"{r.elapsed_ms:.0f}",
             str(r.baudrate or "-"),
             f"{r.function:02d}",
             str(r.attempts),
-            r.device_info,
-            r.details,
-            r.error,
+            info,
+            r.host or "-",
         )
 
     @staticmethod

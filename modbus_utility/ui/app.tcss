@@ -58,28 +58,30 @@ MainMenuScreen.narrow #banner { height: 3; }
 
 /* ---------- stage 3: scanner ---------- */
 #scan-body { height: 1fr; }
-#scan-form { width: 52; padding: 0 1; border-right: vkey $primary-darken-2; }
+#scan-form { width: 50; padding: 0 1; border-right: vkey $primary-darken-2; }
 #scan-results { width: 1fr; padding: 0 1; }
 #scan-buttons, #scan-buttons2 { height: auto; margin-top: 1; }
+#scan-form Horizontal > Button { min-width: 6; width: auto; padding: 0 1; margin-right: 1; }
+#scan-form .section-title { margin: 1 0 0 0; }
 #scan-buttons Button, #scan-buttons2 Button { margin-right: 1; }
 #scan-tables { height: 1fr; }
-#all-pane { width: 1fr; border: round $primary-darken-1; }
-#found-pane { width: 1fr; border: round $success; border-title-color: $success; }
+#all-pane { width: 3fr; border: round $primary-darken-1; }
+#found-pane { width: 2fr; border: round $success; border-title-color: $success; }
 #scan-table, #found-table { height: 1fr; }
 #change-id { width: 100%; }
-#conn-buttons { height: auto; }
+#conn-buttons { height: auto; margin-top: 1; }
 #conn-buttons Button { margin-right: 1; }
 #conn-summary { height: auto; }
 #tool-buttons { height: auto; margin: 0 0 1 0; }
 #tool-buttons Button { margin-right: 1; }
 #test-panel { margin: 0 0 1 0; }
 ScannerScreen.narrow #scan-tables { layout: vertical; }
-#scan-notes { height: auto; max-height: 8; }
-#scan-progress { margin: 0 0 1 0; }
+#scan-notes { height: auto; max-height: 6; }
+#scan-progress { margin: 0; }
 .hint { margin: 0 0 0 1; }
-ScannerScreen #traffic { height: 7; }
+ScannerScreen #traffic { height: 6; }
 ScannerScreen.narrow #scan-body { layout: vertical; }
-ScannerScreen.narrow #scan-form { width: 1fr; height: 22; border-right: none; }
+ScannerScreen.narrow #scan-form { width: 1fr; height: 16; border-right: none; }
 
 /* ---------- stage 4: unit id manager ---------- */
 #uid-body { height: 1fr; }
